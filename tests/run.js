@@ -160,9 +160,9 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await Sm.evaluate(() => window.__fake.verify("sam@sir.test"));
   await Sm.getByRole("button", { name: "I've confirmed it" }).click();
   check("Sam's on the list, so he goes straight in", await until(Sm, () => !document.querySelector("#tabs").hidden));
-  check("his own follow-ups are empty (they're all Josh's)", /Nothing due/.test(await text(Sm, ".setlist")));
-  await pick(Sm, "Whose follow-ups", "Everyone");
-  check("but he can see everyone's", await until(Sm, () => document.querySelectorAll(".set-item").length === 4));
+  check("follow-ups start on everyone's", await until(Sm, () => document.querySelectorAll(".set-item").length === 4) && /Everyone's follow-ups/.test(await text(Sm, ".setlist-title")));
+  await pick(Sm, "Whose follow-ups", "You");
+  check("his own are empty (they're all Josh's)", await until(Sm, () => /Nothing due/.test(document.querySelector(".setlist")?.textContent || "")));
   await pick(Sm, "Whose follow-ups", "Josh");
   check("or just Josh's", /Josh's follow-ups/.test(await text(Sm, ".setlist-title")));
   await Sm.getByRole("button", { name: "Add a contact" }).click();

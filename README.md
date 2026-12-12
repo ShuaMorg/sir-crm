@@ -4,8 +4,8 @@ A small, phone-friendly app for Still in Ruin to keep track of the promoters, ve
 we're contacting about gigs: who's looking after each one, where it's at, and who needs chasing when.
 
 - **Follow-ups**: your list of who to chase, taped to the floor like a setlist. What's due (or late),
-  what's coming up in the next two weeks, and anything with no date. Tap a name at the top to see
-  someone else's list, or everyone's. Anyone booked stays on it while they have a next step
+  what's coming up in the next two weeks, and anything with no date. It starts on everyone's; tap You or
+  someone's name at the top to see just theirs. Anyone booked stays on it while they have a next step
   planned (there may be more gigs to get from them), with their next gig shown.
 - **Log**: next to every follow-up. Pick how you got in touch, say what happened (optional), where
   it's at and when to chase next. A few taps.

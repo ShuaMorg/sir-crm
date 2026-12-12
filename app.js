@@ -106,7 +106,7 @@ const S = {
   contactsLoaded: false,
   sync: { offline: false, saving: false },
   view: "due",
-  dueFor: "me",          // whose follow-ups: "me", a member's email, or "all"
+  dueFor: "all",         // whose follow-ups: "all" (everyone's, to start with), "me", or a member's email
   find: { text: "", status: "all", type: "all", owner: "all", sort: "next" },
   gigs: [],
   gigsLoaded: false,
@@ -489,8 +489,8 @@ VIEWS.due = () => {
   const who = el("div", { class: "who" });
   const sheet = el("div");
   const update = () => {
-    const owners = [{ id: "me", label: "You" }, ...S.members.filter(m => m.email !== S.me.email).map(m => ({ id: m.email, label: m.name })), { id: "all", label: "Everyone" }];
-    if (!owners.some(o => o.id === S.dueFor)) S.dueFor = "me";
+    const owners = [{ id: "all", label: "Everyone" }, { id: "me", label: "You" }, ...S.members.filter(m => m.email !== S.me.email).map(m => ({ id: m.email, label: m.name }))];
+    if (!owners.some(o => o.id === S.dueFor)) S.dueFor = "all";
     rebuild(who, () => choice("Whose follow-ups", owners, S.dueFor, v => { S.dueFor = v; update(); }));
     const owner = S.dueFor === "me" ? S.me.email : S.dueFor;
     const all = owner === "all";
