@@ -24,12 +24,19 @@ use), and the app itself is hosted on GitHub Pages.
 
 You'll need a Google account to make the Firebase project. Nobody else in the band needs one.
 
-### 0. Turn on GitHub Pages (if it isn't already)
+### 0. Make the repository public, and turn on GitHub Pages
 
-In this repository on GitHub, open **Settings**, then **Pages**. Under **Build and deployment**, set
-**Source** to **Deploy from a branch**, the branch to **main** and the folder to **/ (root)**, then
-press **Save**. A minute or two later the app is at **https://shuamorg.github.io/sir-crm/** (it will
-say "Not connected yet" until you've done step 5).
+GitHub only hosts web pages for free from public repositories. Nothing private is in here: the
+band's contacts are kept in Firebase, never in the code. (If you pay for GitHub Pro you can keep it
+private and skip the first part.)
+
+1. In this repository on GitHub, open **Settings**. Right at the bottom, under **Danger Zone**,
+   press **Change visibility**, choose **Change to public**, and confirm.
+2. Still in **Settings**, open **Pages** (in the left-hand menu). Under **Build and deployment**,
+   set **Source** to **Deploy from a branch**, the branch to **main** and the folder to
+   **/ (root)**, then press **Save**.
+3. A minute or two later the app is at **https://shuamorg.github.io/sir-crm/**. It says "Not
+   connected yet" until you've done step 5.
 
 ### 1. Make a Firebase project
 
