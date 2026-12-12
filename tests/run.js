@@ -249,6 +249,22 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   check("Riff Night's page lists the gig", await until(J, () => document.querySelector("#sheet-title").textContent === "Riff Night" && document.querySelectorAll(".detail .gig-row").length === 1));
   await J.getByRole("button", { name: "Close" }).click();
 
+  // Booked, but still worth chasing for more gigs
+  await tab(J, "Follow-ups").click();
+  check("booked with nothing planned, Riff Night leaves the follow-ups", await until(J, () => document.querySelectorAll(".set-item").length > 0 && ![...document.querySelectorAll(".set-name")].some(e => e.textContent === "Riff Night")));
+  await tab(J, "Contacts").click();
+  await J.locator(".row", { hasText: "Riff Night" }).click();
+  await J.getByRole("dialog").getByRole("button", { name: "Log contact" }).click();
+  check("logging someone already booked suggests checking back in a fortnight", (await J.getByRole("radiogroup", { name: "Where it's at" }).getAttribute("data-value")) === "booked" && (await J.getByRole("radiogroup", { name: "Next step" }).getAttribute("data-value")) === "2w");
+  await J.getByRole("dialog").getByLabel("What happened").fill("Asked about more dates in the new year");
+  await J.getByRole("button", { name: "Log it" }).click();
+  check("they stay booked, with the follow-up planned", await until(J, d => { const c = Object.values(window.__fake.state().contacts).find(c => c.name === "Riff Night"); return c.status === "booked" && c.nextAction === d; }, day(14)));
+  await J.getByRole("button", { name: "Close" }).click();
+  await tab(J, "Follow-ups").click();
+  const niceDay = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(y, m - 1, dd).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }); };
+  check("and they're back on the follow-ups, showing their next gig", await until(J, g => [...document.querySelectorAll(".set-item")].some(li => li.querySelector(".set-name").textContent === "Riff Night" && li.textContent.includes(g)), `Gig ${niceDay(day(7))}`));
+  await shot(J, "13b-booked-follow-up");
+
   const addGig = async (date, venue, extra) => {
     await J.locator("#main").getByRole("button", { name: "Add a gig" }).click();
     if (date) await inSheet(J, "Date").fill(date);
@@ -257,21 +273,24 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
     await J.getByRole("button", { name: "Add gig" }).click();
   };
   await tab(J, "Gigs").click();
-  await addGig("", "Norwich Arts Centre");
-  check("a gig needs a date", /Pick the date/.test(await text(J, ".gig-form .problem")));
-  await inSheet(J, "Date").fill(day(40));
-  await pick(J, "Status", "Pencilled in");
-  await inSheet(J, "Night or event").fill("Grunge all-dayer");
-  await J.getByRole("button", { name: "Add gig" }).click();
+  await addGig("", "Brickmakers", async () => { await inSheet(J, "Night or event").fill("Riff Night"); });
+  check("a gig can be added with no date yet", await until(J, () => document.querySelector("#sheet-title")?.textContent === "Brickmakers" && /No date yet/.test(document.querySelector(".g-when")?.textContent || "")));
+  check("it's saved with a stand-in date the database rules accept", await until(J, () => Object.values(window.__fake.state().gigs).some(g => g.venue === "Brickmakers" && g.date === "9999-12-31")));
+  await J.getByRole("button", { name: "Close" }).click();
+  await addGig(day(40), "Norwich Arts Centre", async () => {
+    await pick(J, "Status", "Pencilled in");
+    await inSheet(J, "Night or event").fill("Grunge all-dayer");
+  });
   await until(J, () => !!document.querySelector(".g-when"));
   await J.getByRole("button", { name: "Close" }).click();
   await addGig(day(-10), "The Owl Sanctuary");
   await until(J, () => !!document.querySelector(".g-when"));
   await J.getByRole("button", { name: "Close" }).click();
-  check("the list shows what's coming up, soonest first", await until(J, () => document.querySelectorAll("#main .gig-row").length === 2) && (await gigNames(J)).join() === "The Waterfront,Norwich Arts Centre", (await gigNames(J)).join());
-  const months = [...new Set([monthOf(day(7)), monthOf(day(40))])];
+  check("the list shows what's coming up, soonest first, then no date yet", await until(J, () => document.querySelectorAll("#main .gig-row").length === 3) && (await gigNames(J)).join() === "The Waterfront,Norwich Arts Centre,Brickmakers", (await gigNames(J)).join());
+  const months = [...new Set([monthOf(day(7)), monthOf(day(40))]), "No date yet"];
   check("under a heading for each month", (await J.locator(".month-head").allInnerTexts()).join() === months.join(), (await J.locator(".month-head").allInnerTexts()).join());
-  check("confirmed and pencilled in", (await J.locator("#main .gig-row .status").allInnerTexts()).join() === "Confirmed,Pencilled in");
+  check("the one with no date says TBC", (await J.locator("#main .gig-row", { hasText: "Brickmakers" }).locator(".stub").innerText()).trim() === "TBC");
+  check("confirmed and pencilled in", (await J.locator("#main .gig-row .status").allInnerTexts()).join() === "Confirmed,Pencilled in,Confirmed");
   check("with the night, who else and when", /Riff Night/.test(await text(J, "#main .gig-row")) && /On stage 21:15/.test(await text(J, "#main .gig-row")) && /Grunge all-dayer/.test(await J.locator("#main .gig-row").nth(1).innerText()));
   await J.getByRole("button", { name: /Show past gigs \(1\)/ }).click();
   check("past gigs are tucked away, and show as played", (await J.locator("#main .gig-row.is-played .gig-name").allInnerTexts()).join() === "The Owl Sanctuary");
@@ -286,15 +305,16 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await toMonth(J, day(7));
   check("the gig's day has a strip of tape on it", (await J.locator(`.cal-day[data-id="${day(7)}"] .cal-gig.is-confirmed`).count()) === 1);
   await J.locator(`.cal-day[data-id="${day(7)}"]`).click();
-  check("tapping the day shows the gig", (await J.locator(".day-panel .gig-name").allInnerTexts()).join() === "The Waterfront");
+  check("tapping the day shows the gig", (await J.locator(".day-panel:not(.undated) .gig-name").allInnerTexts()).join() === "The Waterfront");
   check("its label says what's on, for screen readers", /The Waterfront, confirmed/.test(await J.locator(`.cal-day[data-id="${day(7)}"]`).getAttribute("aria-label")));
+  check("gigs with no date yet are listed under the calendar", (await J.locator(".day-panel.undated .gig-name").allInnerTexts()).join() === "Brickmakers");
   await shot(J, "16-calendar");
   await toMonth(J, day(40));
   check("the pencilled one is there in its month", (await J.locator(`.cal-day[data-id="${day(40)}"] .cal-gig.is-pencilled`).count()) === 1);
   const emptyDay = `${day(40).slice(0, 7)}-${day(40).endsWith("-01") ? "02" : "01"}`;
   await J.locator(`.cal-day[data-id="${emptyDay}"]`).click();
-  check("an empty day says so", /Nothing on/.test(await text(J, ".day-panel")));
-  await J.locator(".day-panel").getByRole("button", { name: /^Add a gig on/ }).click();
+  check("an empty day says so", /Nothing on/.test(await text(J, ".day-panel:not(.undated)")));
+  await J.locator(".day-panel:not(.undated)").getByRole("button", { name: /^Add a gig on/ }).click();
   check("adding a gig from the calendar starts on that day", (await inSheet(J, "Date").inputValue()) === emptyDay);
   await J.getByRole("button", { name: "Close" }).click();
   await J.getByRole("button", { name: "Back to this month" }).click();
@@ -307,7 +327,7 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await J.getByRole("radio", { name: "List" }).click();
 
   await tab(Sm, "Gigs").click();
-  check("Sam sees the gigs on his phone", await until(Sm, () => document.querySelectorAll("#main .gig-row").length === 2));
+  check("Sam sees the gigs on his phone", await until(Sm, () => document.querySelectorAll("#main .gig-row").length === 3));
   await J.locator("#main .gig-row", { hasText: "Norwich Arts Centre" }).click();
   await J.getByRole("button", { name: "Edit gig" }).click();
   check("editing doesn't offer to mark anyone booked", await J.locator(".gig-form .tick").isHidden());
@@ -334,7 +354,7 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await shot(J, "17-gigs-old-rules");
   await J.evaluate(() => window.__fake.oldRules(false));
   await J.locator("#main").getByRole("button", { name: "Try again" }).click();
-  check("once they're updated, Try again brings the gigs back", await until(J, () => document.querySelectorAll("#main .gig-row").length === 2));
+  check("once they're updated, Try again brings the gigs back", await until(J, () => document.querySelectorAll("#main .gig-row").length === 3));
 
   // 11. The spreadsheets
   await tab(J, "Band").click();
@@ -343,7 +363,8 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   check("the spreadsheet has everyone, with headings", csv.split("\r\n").length === 5 && csv.includes("Name,Type,Venue or nights") && csv.includes('"Saturday 14 March, support slot. £50 and a rider."'), csv.split("\r\n")[0]);
   const [dl2] = await Promise.all([J.waitForEvent("download"), J.getByRole("button", { name: "Download the gigs" }).click()]);
   const gcsv = fs.readFileSync(await dl2.path(), "utf8").split("\r\n");
-  check("and so does the gigs one", gcsv.length === 3 && gcsv[0] === "﻿Date,Venue,Night or event,Status,Load in,Doors,On stage,Fee,Who's involved,Notes" && gcsv[1] === `${day(7)},The Waterfront,,Confirmed,,,21:15,£50,The Waterfront; Riff Night,`, gcsv.slice(0, 2).join(" / "));
+  check("and so does the gigs one", gcsv.length === 4 && gcsv[0] === "﻿Date,Venue,Night or event,Status,Load in,Doors,On stage,Fee,Who's involved,Notes" && gcsv[1] === `${day(7)},The Waterfront,,Confirmed,,,21:15,£50,The Waterfront; Riff Night,`, gcsv.slice(0, 2).join(" / "));
+  check("with no date left blank, not the stand-in", gcsv[3] === ",Brickmakers,Riff Night,Confirmed,,,,,,", gcsv[3]);
 
   // 12. Other screens
   await tab(J, "Follow-ups").click();

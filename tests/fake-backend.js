@@ -150,14 +150,18 @@ export function deleteContact(id) {
   });
 }
 
+// (the same as backend.js: no date yet is stored as 9999-12-31, which the rules accept)
+const NO_DATE = "9999-12-31";
+const fromDb = g => (g.date === NO_DATE ? { ...g, date: "" } : g);
+const toDb = data => ("date" in data && !data.date ? { ...data, date: NO_DATE } : data);
 export function watchGigs(next, failed) {
-  return watch(gigsAllowed, cb => cb(copy(Object.entries(db.gigs).map(([id, g]) => ({ ...g, id, saving: false }))), { offline: !!window.__fakeOffline, saving: false }), next, failed);
+  return watch(gigsAllowed, cb => cb(copy(Object.entries(db.gigs).map(([id, g]) => fromDb({ ...g, id, saving: false }))), { offline: !!window.__fakeOffline, saving: false }), next, failed);
 }
 export function addGig(data, by) {
   const id = "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   write(() => {
-    if (!gigsAllowed() || !okGig(data)) throw denied();
-    db.gigs[id] = { ...copy(data), created: stamp(), createdBy: by, updated: stamp(), updatedBy: by };
+    if (!gigsAllowed() || !okGig(toDb(data))) throw denied();
+    db.gigs[id] = { ...copy(toDb(data)), created: stamp(), createdBy: by, updated: stamp(), updatedBy: by };
   });
   return id;
 }
@@ -165,7 +169,7 @@ export function updateGig(id, changes, by) {
   write(() => {
     const g = db.gigs[id];
     if (!g) throw fail("not-found");
-    const merged = { ...g, ...copy(changes), updated: stamp(), updatedBy: by };
+    const merged = { ...g, ...copy(toDb(changes)), updated: stamp(), updatedBy: by };
     if (!gigsAllowed() || !okGig(merged)) throw denied();
     db.gigs[id] = merged;
   });

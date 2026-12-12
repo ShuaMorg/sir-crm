@@ -314,6 +314,8 @@ input[type="search"] { margin-top: 4px; }
 .gig-list li:nth-child(even) .stub { transform: rotate(1.5deg); }
 .stub-day, .stub-month { font-size: 12px; font-weight: 500; }
 .stub-num { margin: 3px 0 2px; font: 400 28px/1 var(--display); }
+.stub.tbc { min-height: 64px; align-content: center; }
+.stub.tbc .stub-num { margin: 0; font-size: 19px; letter-spacing: .02em; }
 .is-pencilled .stub { background: var(--tape); }
 .is-played .stub, .is-cancelled .stub { background: var(--case); color: var(--dim); }
 .gig-main { display: grid; gap: 3px; min-width: 0; }
@@ -383,6 +385,7 @@ input[type="search"] { margin-top: 4px; }
 .day-panel h3 { margin: 0; font-size: 17px; }
 .day-panel .gig-empty { padding: 6px 0 2px; }
 .day-panel > button { margin-top: 14px; }
+.day-panel.undated { margin-top: 30px; }
 
 /* Adding a gig */
 .gig-form { gap: 20px; }

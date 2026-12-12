@@ -5,14 +5,16 @@ we're contacting about gigs: who's looking after each one, where it's at, and wh
 
 - **Follow-ups**: your list of who to chase, taped to the floor like a setlist. What's due (or late),
   what's coming up in the next two weeks, and anything with no date. Tap a name at the top to see
-  someone else's list, or everyone's.
+  someone else's list, or everyone's. Anyone booked stays on it while they have a next step
+  planned (there may be more gigs to get from them), with their next gig shown.
 - **Log**: next to every follow-up. Pick how you got in touch, say what happened (optional), where
   it's at and when to chase next. A few taps.
 - **Contacts**: everyone, with search and filters. Tap one for the details, a button that opens
   Instagram, email, WhatsApp and so on, and its history.
 - **+**: add a contact. Only the name and type are needed.
-- **Gigs**: every gig, as a list (coming up, by month, with past gigs tucked away) or as a month
-  calendar taped to the wall. A gig has a date, venue, the night or event, whether it's pencilled
+- **Gigs**: every gig, as a list (coming up, by month, then any with no date yet, with past gigs
+  tucked away) or as a month calendar taped to the wall. A gig has a date (or none yet), venue,
+  the night or event, whether it's pencilled
   in, confirmed or cancelled, load-in, doors and stage times, the fee, notes, and who's involved:
   any of the contacts (the promoter, the venue, the other bands). Add one from the Gigs tab, from a
   day on the calendar, or from a contact's page; adding one can mark that contact as booked.
@@ -150,7 +152,8 @@ change the list), `contacts/<id>` (name, type, venue or nights, contact method a
 who's looking after it, date first contacted, status, next step date, notes, and a history of
 everything logged) and `gigs/<id>` (date, venue, night or event, status, the ids of the contacts
 involved, load-in, doors and stage times, fee and notes). Dates are stored as `YYYY-MM-DD` and
-times as `HH:MM`.
+times as `HH:MM`. The rules want every gig to have a date, so a gig with no date yet is stored as
+`9999-12-31`; `backend.js` turns that back into "no date" for the rest of the app.
 
 When you change `app.js`, `style.css` or `backend.js`, bump the `?v=` number where `index.html`
 loads them (and where `app.js` imports `backend.js`), so phones fetch the new files.

@@ -1,6 +1,6 @@
 // SIR gig contacts: the screens. Everything to do with Firebase is in backend.js.
 // (The ?v= makes phones fetch the new file after an update, not a copy they kept of the old one.)
-import * as B from "./backend.js?v=2";
+import * as B from "./backend.js?v=3";
 
 /* ---------- What's in a contact ---------- */
 
@@ -30,6 +30,9 @@ const METHODS = [
 // UK numbers written 07... become 447... for WhatsApp links
 const whatsappNumber = h => { const d = h.replace(/[^\d]/g, ""); return d.startsWith("0") ? `44${d.slice(1)}` : d; };
 const ACTIVE = new Set(["new", "contacted", "followup"]); // still to be sorted out
+// On the follow-ups: anyone still being sorted out, and anyone booked who has a next step planned
+// (there may be more gigs to get from them)
+const chasing = c => ACTIVE.has(c.status) || (c.status === "booked" && !!c.nextAction);
 const label = (list, id) => list.find(x => x.id === id)?.label || "";
 
 /* ---------- Dates ("YYYY-MM-DD", in the phone's own time zone) ---------- */
@@ -84,8 +87,8 @@ const GIG_STATUSES = [
   { id: "cancelled", label: "Cancelled" }
 ];
 const GIG_LABELS = { pencilled: "Pencilled in", confirmed: "Confirmed", cancelled: "Cancelled", played: "Played" };
-// How a gig shows: a confirmed one that's been and gone has been played
-const gigState = g => (g.status === "cancelled" ? "cancelled" : g.status === "pencilled" ? "pencilled" : g.date < today() ? "played" : "confirmed");
+// How a gig shows: a confirmed one that's been and gone has been played. (date "" is no date yet)
+const gigState = g => (g.status === "cancelled" ? "cancelled" : g.status === "pencilled" ? "pencilled" : g.date && g.date < today() ? "played" : "confirmed");
 const TIMES = [["loadIn", "Load in"], ["doors", "Doors"], ["onStage", "On stage"]];
 
 // Remembered on this phone only (like whether gigs show as a list or a calendar)
@@ -185,9 +188,11 @@ const statusTag = id => el("span", { class: `status s-${id}` }, label(STATUSES, 
 const gig = id => S.gigs.find(g => g.id === id);
 const linkedTo = g => (g.contacts || []).map(contact).filter(Boolean);
 const gigName = g => g.venue || g.night || linkedTo(g)[0]?.name || "Gig";
-const gigKey = g => `${g.date} ${g.onStage || g.doors || g.loadIn || "99:99"} ${gigName(g).toLowerCase()}`;
+const gigKey = g => `${g.date || "9999-12-31"} ${g.onStage || g.doors || g.loadIn || "99:99"} ${gigName(g).toLowerCase()}`; // (no date yet goes last)
 const byGigDate = (a, b) => (gigKey(a) < gigKey(b) ? -1 : gigKey(a) > gigKey(b) ? 1 : 0);
 const gigTag = g => el("span", { class: `status g-${gigState(g)}` }, GIG_LABELS[gigState(g)]);
+// Their next gig that's still on: the soonest, otherwise one with no date yet
+const nextGigOf = c => S.gigs.filter(g => (g.contacts || []).includes(c.id) && g.status !== "cancelled" && (!g.date || g.date >= today())).sort(byGigDate)[0];
 // "Sam", "Sam and Kate", "Sam, Kate and Josh"
 const listOf = names => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
@@ -469,7 +474,7 @@ function showSync() {
 // Mine, still being sorted out, with a date that's today or gone
 function dueFor(owner) {
   const t = today();
-  return S.contacts.filter(c => ACTIVE.has(c.status) && c.nextAction && c.nextAction <= t && (owner === "all" || c.owner === owner));
+  return S.contacts.filter(c => chasing(c) && c.nextAction && c.nextAction <= t && (owner === "all" || c.owner === owner));
 }
 function updateBadge() {
   const b = $("tabs").querySelector('[data-view="due"]');
@@ -489,7 +494,7 @@ VIEWS.due = () => {
     rebuild(who, () => choice("Whose follow-ups", owners, S.dueFor, v => { S.dueFor = v; update(); }));
     const owner = S.dueFor === "me" ? S.me.email : S.dueFor;
     const all = owner === "all";
-    const mine = S.contacts.filter(c => ACTIVE.has(c.status) && (all || c.owner === owner));
+    const mine = S.contacts.filter(c => chasing(c) && (all || c.owner === owner));
     const t = today(), soon = addDays(t, 14);
     const byDate = (a, b) => (a.nextAction < b.nextAction ? -1 : a.nextAction > b.nextAction ? 1 : byName(a, b));
     const due = mine.filter(c => c.nextAction && c.nextAction <= t).sort(byDate);
@@ -527,13 +532,16 @@ function paper(...kids) { return taped("setlist", ...kids); }
 
 function setItem(c, showOwner) {
   const n = c.nextAction ? daysUntil(c.nextAction) : null;
+  const gigWith = nextGigOf(c);
   return el("li", { class: "set-item" },
     el("button", { type: "button", class: "set-open", onclick: () => showContact(c.id) },
       el("span", { class: "set-name" }, c.name),
       el("span", { class: "set-sub" },
         el("span", {}, label(TYPES, c.type)),
         c.venue ? el("span", {}, c.venue) : null,
-        showOwner ? el("span", {}, nameOf(c.owner)) : null)),
+        showOwner ? el("span", {}, nameOf(c.owner)) : null,
+        gigWith ? el("span", {}, gigWith.date ? `Gig ${nice(gigWith.date)}` : "Gig, no date yet")
+          : c.status === "booked" ? el("span", {}, "Booked") : null)),
     c.nextAction ? el("span", { class: `when${n < 0 ? " late" : n === 0 ? " now" : ""}` }, whenText(c.nextAction)) : el("span", { class: "when" }, label(STATUSES, c.status)),
     el("button", { type: "button", class: "log", onclick: () => openLog(c.id) }, "Log"));
 }
@@ -588,7 +596,7 @@ VIEWS.contacts = () => {
           el("span", { class: "row-sub" }, el("span", {}, label(TYPES, c.type)), c.venue ? el("span", {}, c.venue) : null)),
         el("span", { class: "row-side" },
           statusTag(c.status),
-          c.nextAction && ACTIVE.has(c.status) ? el("span", { class: `when${n < 0 ? " late" : n === 0 ? " now" : ""}` }, whenText(c.nextAction)) : null,
+          c.nextAction && chasing(c) ? el("span", { class: `when${n < 0 ? " late" : n === 0 ? " now" : ""}` }, whenText(c.nextAction)) : null,
           el("span", { class: "who-tag", title: nameOf(c.owner) }, nameOf(c.owner)))));
     }));
   };
@@ -634,14 +642,16 @@ function gigsOff() {
 
 function gigList() {
   const t = today();
-  const coming = S.gigs.filter(g => g.date >= t).sort(byGigDate);
-  const past = S.gigs.filter(g => g.date < t).sort(byGigDate).reverse();
+  const coming = S.gigs.filter(g => g.date && g.date >= t).sort(byGigDate);
+  const undated = S.gigs.filter(g => !g.date).sort(byGigDate);
+  const past = S.gigs.filter(g => g.date && g.date < t).sort(byGigDate).reverse();
   if (!S.gigs.length) {
     return el("div", { class: "gig-empty" }, el("p", { class: "big" }, "No gigs yet."),
       el("p", {}, "When someone books you, add the gig here, or from their page in Contacts."));
   }
   return el("div", {},
-    coming.length ? byMonth(coming) : el("p", { class: "gig-empty" }, "Nothing coming up."),
+    coming.length ? byMonth(coming) : undated.length ? null : el("p", { class: "gig-empty" }, "Nothing coming up."),
+    undated.length ? [el("h3", { class: "month-head" }, "No date yet"), el("ul", { class: "gig-list" }, undated.map(gigRow))] : null,
     past.length ? el("button", { type: "button", class: "wide show-past", "data-id": "past", "aria-expanded": String(S.showPast),
       onclick: () => { S.showPast = !S.showPast; current.update(); } }, S.showPast ? "Hide past gigs" : `Show past gigs (${past.length})`) : null,
     past.length && S.showPast ? byMonth(past) : null);
@@ -664,14 +674,15 @@ function byMonth(list) {
 
 // One gig: the date on a strip of tape, where, who and when
 function gigRow(g) {
-  const d = parse(g.date), name = gigName(g);
+  const d = g.date ? parse(g.date) : null, name = gigName(g);
   const others = linkedTo(g).filter(c => c.name !== name && c.name !== g.night).map(c => c.name);
   const time = g.onStage ? `On stage ${g.onStage}` : g.doors ? `Doors ${g.doors}` : g.loadIn ? `Load in ${g.loadIn}` : "";
   return el("li", {}, el("button", { type: "button", class: `gig-row is-${gigState(g)}`, "data-id": g.id, onclick: () => showGig(g.id) },
-    el("span", { class: "stub" },
+    d ? el("span", { class: "stub" },
       el("span", { class: "stub-day" }, d.toLocaleDateString("en-GB", { weekday: "short" })),
       el("span", { class: "stub-num" }, d.getDate()),
-      el("span", { class: "stub-month" }, d.toLocaleDateString("en-GB", { month: "short" }))),
+      el("span", { class: "stub-month" }, d.toLocaleDateString("en-GB", { month: "short" })))
+      : el("span", { class: "stub tbc" }, el("span", { class: "stub-num" }, "TBC")),
     el("span", { class: "gig-main" },
       el("span", { class: "gig-name" }, name),
       el("span", { class: "gig-sub" },
@@ -711,6 +722,7 @@ function gigCalendar() {
   }
   while (cells.length % 7) cells.push(el("span", { class: "cal-blank" })); // (finish the last week)
   const picked = onDay(S.calDay);
+  const undated = S.gigs.filter(g => !g.date).sort(byGigDate);
   return el("div", {},
     taped("planner",
       el("div", { class: "cal-head" },
@@ -723,7 +735,10 @@ function gigCalendar() {
     el("section", { class: "day-panel", "aria-label": "The day picked" },
       el("h3", {}, longDate(S.calDay)),
       picked.length ? el("ul", { class: "gig-list" }, picked.map(gigRow)) : el("p", { class: "gig-empty" }, "Nothing on."),
-      el("button", { type: "button", class: "small", "data-id": "add-day", onclick: () => openGigForm(null, { date: S.calDay }) }, `Add a gig on ${nice(S.calDay)}`)));
+      el("button", { type: "button", class: "small", "data-id": "add-day", onclick: () => openGigForm(null, { date: S.calDay }) }, `Add a gig on ${nice(S.calDay)}`)),
+    undated.length ? el("section", { class: "day-panel undated" },
+      el("h3", {}, "No date yet"),
+      el("ul", { class: "gig-list" }, undated.map(gigRow))) : null);
 }
 
 /* ---------- The band ---------- */
@@ -865,8 +880,8 @@ function showContact(id, refreshing) {
     reach,
     el("dl", { class: "facts" },
       el("div", {}, el("dt", {}, "Status"), el("dd", {}, statusTag(c.status))),
-      el("div", {}, el("dt", {}, "Next step"), el("dd", { class: n !== null && n < 0 && ACTIVE.has(c.status) ? "late" : null },
-        c.nextAction ? `${nice(c.nextAction)}${ACTIVE.has(c.status) ? ` (${fromNow(c.nextAction)})` : ""}` : "No date set")),
+      el("div", {}, el("dt", {}, "Next step"), el("dd", { class: n !== null && n < 0 && chasing(c) ? "late" : null },
+        c.nextAction ? `${nice(c.nextAction)}${chasing(c) ? ` (${fromNow(c.nextAction)})` : ""}` : "No date set")),
       el("div", {}, el("dt", {}, "First contacted"), el("dd", {}, c.firstContacted ? niceYear(c.firstContacted) : "Not yet")),
       el("div", {}, el("dt", {}, "Looked after by"), el("dd", {}, nameOf(c.owner)))),
     el("div", { class: "actions" },
@@ -893,7 +908,9 @@ function openLog(id) {
   const c = contact(id);
   if (!c) return;
   const startStatus = c.status === "new" ? "contacted" : c.status;
-  const defaultNext = s => (s === "contacted" ? "1w" : s === "followup" ? "3d" : "none");
+  // (someone already booked is being asked about more gigs, so suggest checking back in a fortnight)
+  const wasBooked = c.status === "booked";
+  const defaultNext = s => (s === "contacted" ? "1w" : s === "followup" ? "3d" : s === "booked" && wasBooked ? "2w" : "none");
   let nextTouched = false;
   const how = choice("How", METHODS.map(m => ({ id: m.id, label: m.label })), c.method || "");
   const what = el("textarea", { rows: "2", maxlength: "500", placeholder: "Sent our EP and asked about a Friday in February" });
@@ -1019,7 +1036,7 @@ function showGig(id, refreshing) {
   const linked = linkedTo(g);
   const facts = [["Night or event", g.venue ? g.night : ""], ...TIMES.map(([k, l]) => [l, g[k]]), ["Fee", g.fee]].filter(([, v]) => v);
   const body = el("div", { class: "detail" },
-    el("p", { class: "g-when" }, el("span", {}, longDate(g.date)), el("span", { class: "g-from" }, gigFromNow(g.date))),
+    el("p", { class: "g-when" }, g.date ? [el("span", {}, longDate(g.date)), el("span", { class: "g-from" }, gigFromNow(g.date))] : el("span", {}, "No date yet")),
     el("p", { class: "g-state" }, gigTag(g)),
     facts.length ? el("dl", { class: "facts" }, facts.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v)))) : null,
     el("button", { type: "button", class: "wide", onclick: () => openGigForm(g.id) }, "Edit gig"),
@@ -1046,7 +1063,7 @@ function openGigForm(id, preset = {}) {
   if (!g && from?.type === "venue") v.venue = from.name;
   if (!g && from?.type === "promoter") v.night = from.venue || "";
   const ids = (v.contacts || []).filter(x => !S.contactsLoaded || contact(x));
-  const date = el("input", { type: "date", value: v.date, required: true });
+  const date = el("input", { type: "date", value: v.date });
   const venue = el("input", { type: "text", value: v.venue || "", maxlength: "120", autocomplete: "off", autocapitalize: "words", list: "venue-names", placeholder: "The Waterfront, Norwich" });
   const venueNames = [...new Set([...S.contacts.filter(c => c.type === "venue").map(c => c.name), ...S.gigs.map(x => x.venue).filter(Boolean)])].sort();
   const night = el("input", { type: "text", value: v.night || "", maxlength: "120", autocomplete: "off", autocapitalize: "words", placeholder: "Riff Night, or an all-dayer" });
@@ -1081,20 +1098,21 @@ function openGigForm(id, preset = {}) {
     ev.preventDefault();
     const data = { date: date.value, venue: venue.value.trim(), night: night.value.trim(), status: status.value() || "confirmed", contacts: [...ids], fee: fee.value.trim(), notes: notes.value.trim() };
     for (const [k, , input] of times) data[k] = input.value;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) {
-      problem.textContent = "Pick the date of the gig.";
+    if (data.date && !/^\d{4}-\d{2}-\d{2}$/.test(data.date)) {
+      problem.textContent = "That date doesn't look right. Pick it again, or leave it empty.";
       problem.hidden = false;
       date.focus();
       return;
     }
-    if (S.view === "gigs" && S.gigView === "calendar") { S.calMonth = data.date.slice(0, 7); S.calDay = data.date; } // (show where it went)
+    if (data.date && S.view === "gigs" && S.gigView === "calendar") { S.calMonth = data.date.slice(0, 7); S.calDay = data.date; } // (show where it went)
     if (!g) {
       const booking = book.checked ? toBook() : [];
       const newId = B.addGig(data, S.user.email);
       if (!gig(newId)) S.gigs.push({ ...data, id: newId, saving: true });
+      const at = data.venue ? ` at ${data.venue}` : "";
       for (const c of booking) {
-        const entry = { at: new Date().toISOString(), by: S.user.email, how: "", text: `Gig on ${nice(data.date)}${data.venue ? ` at ${data.venue}` : ""}`, status: "booked" };
-        const changes = { status: "booked", nextAction: "" };
+        const entry = { at: new Date().toISOString(), by: S.user.email, how: "", text: data.date ? `Gig on ${nice(data.date)}${at}` : `Gig${at}, no date yet`, status: "booked" };
+        const changes = { status: "booked" }; // (any follow-up already planned stays: there may be more gigs to get)
         if (!c.firstContacted) changes.firstContacted = today();
         B.logContact(c.id, entry, changes, S.user.email);
         Object.assign(c, changes, { log: [...(c.log || []), entry] });
@@ -1114,7 +1132,7 @@ function openGigForm(id, preset = {}) {
     toast("Saved.");
     showGig(g.id);
   } },
-    field("Date", date),
+    field("Date", date, "Leave it empty if there's no date yet"),
     group("Status", status),
     field("Venue", venue),
     el("datalist", { id: "venue-names" }, venueNames.map(n => el("option", { value: n }))),
@@ -1127,7 +1145,7 @@ function openGigForm(id, preset = {}) {
     problem,
     el("button", { type: "submit", class: "primary wide" }, g ? "Save changes" : "Add gig"),
     g ? el("button", { type: "button", class: "danger wide", onclick: () => {
-      if (!confirm(`Delete the gig at ${gigName(g)} on ${nice(g.date)}? This can't be undone.`)) return;
+      if (!confirm(`Delete the gig at ${gigName(g)}${g.date ? ` on ${nice(g.date)}` : ""}? This can't be undone.`)) return;
       B.deleteGig(g.id);
       S.gigs = S.gigs.filter(x => x.id !== g.id);
       closeSheet();

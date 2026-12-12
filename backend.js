@@ -8,7 +8,8 @@
 //                     updated, updatedBy }  (dates are "YYYY-MM-DD"; owner is a member's email)
 //   gigs/<id>         a gig: { date, venue, night, status, contacts: [contact ids], loadIn, doors,
 //                     onStage, fee, notes, created, createdBy, updated, updatedBy }
-//                     (times are "HH:MM"; status is pencilled, confirmed or cancelled)
+//                     (times are "HH:MM"; status is pencilled, confirmed or cancelled; a gig with
+//                     no date yet is stored as 9999-12-31, see NO_DATE below)
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
@@ -123,22 +124,28 @@ export function deleteContact(id) {
 
 /* ---------- Gigs ---------- */
 
+// The database rules want every gig to have a date, so a gig with no date yet is saved with this
+// one, and turned back into "" (no date) when it's read. The rest of the app only ever sees "".
+const NO_DATE = "9999-12-31";
+const fromDb = g => (g.date === NO_DATE ? { ...g, date: "" } : g);
+const toDb = data => ("date" in data && !data.date ? { ...data, date: NO_DATE } : data);
+
 // next(gigs, { offline, saving }) whenever anything changes
 export function watchGigs(next, fail) {
   return onSnapshot(collection(db, "gigs"), { includeMetadataChanges: true }, snap => {
-    const list = snap.docs.map(d => ({ ...d.data(), id: d.id, saving: d.metadata.hasPendingWrites }));
+    const list = snap.docs.map(d => fromDb({ ...d.data(), id: d.id, saving: d.metadata.hasPendingWrites }));
     next(list, { offline: snap.metadata.fromCache, saving: snap.metadata.hasPendingWrites });
   }, fail);
 }
 
 export function addGig(data, by) {
   const ref = doc(collection(db, "gigs"));
-  send(setDoc(ref, { ...data, created: serverTimestamp(), createdBy: by, updated: serverTimestamp(), updatedBy: by }));
+  send(setDoc(ref, { ...toDb(data), created: serverTimestamp(), createdBy: by, updated: serverTimestamp(), updatedBy: by }));
   return ref.id;
 }
 
 export function updateGig(id, changes, by) {
-  send(updateDoc(doc(db, "gigs", id), { ...changes, updated: serverTimestamp(), updatedBy: by }));
+  send(updateDoc(doc(db, "gigs", id), { ...toDb(changes), updated: serverTimestamp(), updatedBy: by }));
 }
 
 export function deleteGig(id) {
