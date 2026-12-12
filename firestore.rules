@@ -1,0 +1,54 @@
+rules_version = '2';
+
+// Who can read and change the SIR gig contacts. Paste all of this into the Firebase console:
+// Firestore Database > Rules, then press Publish (step 4 of the setup guide in README.md).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // CHANGE THIS: the email address of the person setting the app up (you), in lower case.
+    // They can start the band list and add or remove members. Add more addresses inside the
+    // brackets, separated by commas, if anyone else should be able to as well.
+    function setUpBy() {
+      return ["you@example.com"];
+    }
+
+    // Signed in, with an email address they've confirmed is theirs
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function me() {
+      return request.auth.token.email.lower();
+    }
+    function myMembership() {
+      return /databases/$(database)/documents/members/$(me());
+    }
+    // On the band list
+    function isMember() {
+      return signedIn() && exists(myMembership());
+    }
+    // Can change the band list
+    function isAdmin() {
+      return signedIn() && (me() in setUpBy() || (exists(myMembership()) && get(myMembership()).data.get("admin", false) == true));
+    }
+
+    match /members/{email} {
+      allow read: if isMember() || isAdmin();
+      allow create, update: if isAdmin()
+        && email == email.lower()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 40;
+      allow delete: if isAdmin() && email != me();
+    }
+
+    match /contacts/{contact} {
+      allow read, delete: if isMember();
+      allow create, update: if isMember()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.type in ["promoter", "venue", "band"]
+        && request.resource.data.status in ["new", "contacted", "followup", "booked", "declined"];
+    }
+  }
+}

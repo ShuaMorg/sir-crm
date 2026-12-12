@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SIR gig contacts</title>
+  <meta name="description" content="Still in Ruin's list of promoters, venues and bands to contact about gigs.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#26282b">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="SIR gigs">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preload" href="fonts/anton.woff" as="font" type="font/woff" crossorigin>
+  <link rel="preload" href="fonts/fira-400.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1 class="tape"><span>Still in Ruin</span></h1>
+    <p class="sync" id="sync" hidden></p>
+  </header>
+
+  <!-- Whichever screen is showing goes here -->
+  <main id="main" tabindex="-1">
+    <p class="loading">Loading…</p>
+  </main>
+
+  <nav class="tabs" id="tabs" hidden aria-label="Screens">
+    <button type="button" data-view="due" aria-current="page">Follow-ups</button>
+    <button type="button" data-view="contacts">Contacts</button>
+    <button type="button" class="add" data-view="add" aria-label="Add a contact"><span aria-hidden="true">+</span></button>
+    <button type="button" data-view="band">Band</button>
+  </nav>
+
+  <!-- A contact, the log form or the add/edit form slides up over the screen -->
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet-head">
+        <h2 id="sheet-title"></h2>
+        <button type="button" class="close" id="sheet-close">Close</button>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- If the app itself can't load (no signal the first time it's opened), say so rather than sit on "Loading" -->
+  <script>
+    setTimeout(function () {
+      if (window.sirStarted) return;
+      document.getElementById("main").innerHTML = '<section class="gate"><h2>Can\'t load the app</h2><p class="lede">Check your signal, then reload the page.</p></section>';
+    }, 15000);
+  </script>
+</body>
+</html>

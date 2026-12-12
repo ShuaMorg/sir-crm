@@ -1,0 +1,793 @@
+// SIR gig contacts: the screens. Everything to do with Firebase is in backend.js.
+import * as B from "./backend.js";
+
+/* ---------- What's in a contact ---------- */
+
+const TYPES = [
+  { id: "promoter", label: "Promoter" },
+  { id: "venue", label: "Venue" },
+  { id: "band", label: "Band" }
+];
+const STATUSES = [
+  { id: "new", label: "Not contacted" },
+  { id: "contacted", label: "Contacted" },
+  { id: "followup", label: "Follow up" },
+  { id: "booked", label: "Booked" },
+  { id: "declined", label: "Declined" }
+];
+// How to reach them: what to type in the box, and how to turn that into a link that opens the right app
+const METHODS = [
+  { id: "instagram", label: "Instagram", hint: "@handle", link: h => `https://instagram.com/${h.replace(/^@/, "").replace(/^https?:\/\/(www\.)?instagram\.com\//, "")}`, verb: "Open Instagram" },
+  { id: "email", label: "Email", hint: "name@example.com", link: h => `mailto:${h}`, verb: "Send an email" },
+  { id: "facebook", label: "Facebook", hint: "Page name or link", link: h => (/^https?:/.test(h) ? h : `https://facebook.com/${h.replace(/^@/, "")}`), verb: "Open Facebook" },
+  { id: "whatsapp", label: "WhatsApp", hint: "Phone number", link: h => `https://wa.me/${whatsappNumber(h)}`, verb: "Open WhatsApp" },
+  { id: "phone", label: "Phone", hint: "Phone number", link: h => `tel:${h.replace(/[^\d+]/g, "")}`, verb: "Call" },
+  { id: "website", label: "Website", hint: "Link to their booking form", link: h => (/^https?:/.test(h) ? h : `https://${h}`), verb: "Open their website" },
+  { id: "inperson", label: "In person", hint: "Where to find them", link: null },
+  { id: "other", label: "Other", hint: "How to reach them", link: null }
+];
+// UK numbers written 07... become 447... for WhatsApp links
+const whatsappNumber = h => { const d = h.replace(/[^\d]/g, ""); return d.startsWith("0") ? `44${d.slice(1)}` : d; };
+const ACTIVE = new Set(["new", "contacted", "followup"]); // still to be sorted out
+const label = (list, id) => list.find(x => x.id === id)?.label || "";
+
+/* ---------- Dates ("YYYY-MM-DD", in the phone's own time zone) ---------- */
+
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = () => ymd(new Date());
+const parse = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
+const daysUntil = s => Math.round((parse(s) - parse(today())) / 86400000);
+const nice = s => parse(s).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const niceYear = s => parse(s).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+function whenText(s) {
+  if (!s) return "";
+  const n = daysUntil(s);
+  if (n === 0) return "Today";
+  if (n === 1) return "Tomorrow";
+  if (n === -1) return "1 day late";
+  if (n < 0) return `${-n} days late`;
+  return nice(s);
+}
+// "today", "in 6 days", "2 days late"
+function fromNow(s) {
+  const n = daysUntil(s);
+  return n === 0 ? "today" : n === 1 ? "tomorrow" : n === -1 ? "1 day late" : n < 0 ? `${-n} days late` : `in ${n} days`;
+}
+// The quick choices for when to do something next
+const NEXT = [
+  { id: "tomorrow", label: "Tomorrow", days: 1 },
+  { id: "3d", label: "In 3 days", days: 3 },
+  { id: "1w", label: "In a week", days: 7 },
+  { id: "2w", label: "In 2 weeks", days: 14 },
+  { id: "pick", label: "Pick a date" },
+  { id: "none", label: "No date" }
+];
+
+/* ---------- What the app knows ---------- */
+
+const S = {
+  user: undefined,       // undefined: still finding out; null: signed out; { email, verified }
+  members: null,         // the band list, once we're allowed to see it
+  membersError: null,    // why we can't (usually: not on the band list yet)
+  me: null,              // their entry on the band list
+  contacts: [],
+  contactsLoaded: false,
+  sync: { offline: false, saving: false },
+  view: "due",
+  dueFor: "me",          // whose follow-ups: "me", a member's email, or "all"
+  find: { text: "", status: "all", type: "all", owner: "all", sort: "next" },
+  sheet: null            // what's open over the screen: { kind, id }
+};
+let stopMembers = null, stopContacts = null, retryTimer = null;
+
+/* ---------- Bits for building the page ---------- */
+
+const $ = id => document.getElementById(id);
+const main = $("main");
+
+// el("button", { class: "x", onclick: fn }, "text", child, ...)
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value") e.value = v;
+    else if (k === "checked" || k === "disabled" || k === "hidden" || k === "required") e[k] = !!v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c instanceof Node ? c : String(c));
+  return e;
+}
+
+// A row of buttons where one is picked (like radio buttons, but big enough for thumbs)
+function choice(name, options, value, onPick) {
+  const group = el("div", { class: "choice", role: "radiogroup", "aria-label": name });
+  const set = v => {
+    group.dataset.value = v ?? "";
+    for (const b of group.children) b.setAttribute("aria-checked", String(b.dataset.id === v));
+  };
+  for (const o of options) {
+    group.append(el("button", { type: "button", role: "radio", "data-id": o.id, class: o.class || null,
+      onclick: () => { set(o.id); onPick?.(o.id); } }, o.label));
+  }
+  set(value);
+  group.pick = set;
+  group.value = () => group.dataset.value || "";
+  return group;
+}
+
+// Rebuild part of the screen without losing which button they were on
+function rebuild(container, build) {
+  const had = container.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  container.replaceChildren(build());
+  if (had) container.querySelector(`[data-id="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
+}
+
+function field(text, control, note) {
+  return el("label", { class: "field" }, el("span", { class: "field-name" }, text), control, note ? el("span", { class: "field-note" }, note) : null);
+}
+function group(text, control) {
+  return el("fieldset", { class: "field" }, el("legend", { class: "field-name" }, text), control);
+}
+
+let toastTimer = null;
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
+}
+
+const nameOf = email => S.members?.find(m => m.email === email)?.name || email || "Nobody";
+const byName = (a, b) => a.name.localeCompare(b.name, "en-GB", { sensitivity: "base" });
+const contact = id => S.contacts.find(c => c.id === id);
+const methodOf = id => METHODS.find(m => m.id === id);
+const statusTag = id => el("span", { class: `status s-${id}` }, label(STATUSES, id) || "Not contacted");
+
+/* ---------- Starting up, and who's signed in ---------- */
+
+function start() {
+  window.sirStarted = true;
+  if (!B.configured) return showNotSetUp();
+  B.onWriteError(e => toast(e?.code === "permission-denied"
+    ? "That wasn't saved: the database turned it down. Are you still on the band list?"
+    : `That wasn't saved (${e?.code || e?.message || "unknown problem"}). Try again.`));
+  B.watchUser(u => {
+    const before = S.user?.email;
+    S.user = u;
+    if (!u || u.email !== before) stopData();
+    route();
+  });
+  window.addEventListener("online", showSync);
+  window.addEventListener("offline", showSync);
+}
+
+function stopData() {
+  stopMembers?.();
+  stopContacts?.();
+  stopMembers = stopContacts = null;
+  Object.assign(S, { members: null, membersError: null, me: null, contacts: [], contactsLoaded: false });
+  clearInterval(retryTimer);
+  retryTimer = null;
+}
+
+function watchBandList() {
+  stopMembers?.();
+  S.membersError = null;
+  stopMembers = B.watchMembers(list => {
+    S.members = list.sort(byName);
+    S.membersError = null;
+    S.me = list.find(m => m.email === S.user.email) || null;
+    if (S.me && !stopContacts) watchTheContacts();
+    if (!S.me && stopContacts) { stopContacts(); stopContacts = null; }
+    route();
+  }, err => {
+    S.members = null;
+    S.me = null;
+    S.membersError = err;
+    stopMembers = null;
+    stopContacts?.();
+    stopContacts = null;
+    route();
+  });
+}
+
+function watchTheContacts() {
+  stopContacts = B.watchContacts((list, sync) => {
+    S.contacts = list;
+    S.contactsLoaded = true;
+    S.sync = sync;
+    refresh();
+  }, err => {
+    stopContacts = null;
+    if (err?.code !== "permission-denied") toast(`Couldn't load the contacts (${err?.code || err?.message}).`);
+  });
+}
+
+// Show whichever screen fits where they've got to
+let showing = null;
+function route() {
+  const u = S.user;
+  let screen;
+  if (u === undefined) screen = "loading";
+  else if (!u) screen = "signin";
+  else if (!u.verified) screen = "confirm";
+  else {
+    if (!stopMembers && !S.membersError && !S.members) watchBandList();
+    if (S.membersError) screen = "notlisted";
+    else if (!S.members) screen = "loading";
+    else if (!S.me) screen = "startband";
+    else screen = "app";
+  }
+  if (screen !== "notlisted") { clearInterval(retryTimer); retryTimer = null; }
+  $("tabs").hidden = screen !== "app";
+  if (screen === "app") {
+    if (showing !== "app") { showing = "app"; showView(S.view); }
+    else refresh();
+    return;
+  }
+  closeSheet();
+  if (screen === showing && screen !== "loading") return; // (don't wipe what they're typing)
+  showing = screen;
+  ({ loading: showLoading, signin: showSignIn, confirm: showConfirm, notlisted: showNotListed, startband: showStartBand })[screen]();
+}
+
+function page(...kids) {
+  main.replaceChildren(el("section", { class: "gate" }, ...kids));
+}
+
+function showLoading() { main.replaceChildren(el("p", { class: "loading" }, "Loading…")); }
+
+function showNotSetUp() {
+  page(el("h2", {}, "Not connected yet"),
+    el("p", {}, "This copy of the app isn't connected to a database. Follow the setup guide in the project's README to connect it to Firebase."));
+}
+
+function authProblem(e) {
+  const code = e?.code || "";
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(code)) return "That email and password don't match. Check them, or reset your password.";
+  if (/email-already-in-use/.test(code)) return "There's already an account with that email. Sign in instead.";
+  if (/weak-password|password-does-not-meet/.test(code)) return "Use a password of at least 6 characters.";
+  if (/invalid-email/.test(code)) return "That doesn't look like an email address.";
+  if (/missing-password/.test(code)) return "Type your password.";
+  if (/too-many-requests/.test(code)) return "Too many tries. Wait a few minutes, or reset your password.";
+  if (/network-request-failed/.test(code)) return "No connection. Check your signal and try again.";
+  if (/operation-not-allowed/.test(code)) return "Email and password sign-in isn't turned on in Firebase yet (setup guide, step 2).";
+  return `Something went wrong (${code || e?.message || "unknown"}). Try again.`;
+}
+
+function showSignIn(mode = "signin") {
+  const creating = mode === "create";
+  const email = el("input", { type: "email", autocomplete: "email", required: true, inputmode: "email", autocapitalize: "off", spellcheck: "false" });
+  const password = el("input", { type: "password", autocomplete: creating ? "new-password" : "current-password", required: true, minlength: "6" });
+  const problem = el("p", { class: "problem", role: "alert", hidden: true });
+  const go = el("button", { type: "submit", class: "primary wide" }, creating ? "Create account" : "Sign in");
+  const form = el("form", { class: "stack", novalidate: true, onsubmit: async ev => {
+    ev.preventDefault();
+    problem.hidden = true;
+    if (!email.value.trim()) { problem.textContent = "Type your email address."; problem.hidden = false; return; }
+    go.disabled = true;
+    try {
+      if (creating) await B.signUp(email.value, password.value);
+      else await B.signIn(email.value, password.value);
+    } catch (e) {
+      problem.textContent = authProblem(e);
+      problem.hidden = false;
+    } finally { go.disabled = false; }
+  } },
+    field("Email", email),
+    field("Password", password, creating ? "At least 6 characters" : null),
+    problem, go);
+  const forgot = el("button", { type: "button", class: "link", onclick: async () => {
+    problem.hidden = true;
+    if (!email.value.trim()) { problem.textContent = "Type your email address above first, then tap this again."; problem.hidden = false; return; }
+    try {
+      await B.resetPassword(email.value);
+      toast(`If there's an account for ${email.value.trim()}, a link to reset the password is on its way. Check spam too.`);
+    } catch (e) { problem.textContent = authProblem(e); problem.hidden = false; }
+  } }, "Forgot your password?");
+  page(
+    el("h2", {}, creating ? "Create your account" : "Gig contacts"),
+    el("p", { class: "lede" }, creating
+      ? "Use the email address the band added you with. We'll send a link to it to check it's yours."
+      : "Promoters, venues and bands to get in touch with, and who's chasing who."),
+    form,
+    creating ? null : forgot,
+    el("p", { class: "switch" }, creating ? "Already have an account? " : "First time here? ",
+      el("button", { type: "button", class: "link", onclick: () => { showSignIn(creating ? "signin" : "create"); showing = "signin"; } },
+        creating ? "Sign in" : "Create your account"))
+  );
+  email.focus();
+}
+
+function showConfirm() {
+  const busy = el("button", { type: "button", class: "primary wide", onclick: async () => {
+    busy.disabled = true;
+    try {
+      const u = await B.checkConfirmed();
+      if (u?.verified) { S.user = u; route(); }
+      else toast("Not confirmed yet. Open the link in the email first.");
+    } catch (e) { toast(authProblem(e)); } finally { busy.disabled = false; }
+  } }, "I've confirmed it");
+  page(
+    el("h2", {}, "Confirm your email"),
+    el("p", { class: "lede" }, "We've sent a link to ", el("b", {}, S.user.email), ". Open it (check your spam folder too), then come back here."),
+    el("div", { class: "stack" }, busy,
+      el("button", { type: "button", class: "wide", onclick: async () => {
+        try { await B.sendCheckAgain(); toast("Sent it again."); } catch (e) { toast(authProblem(e)); }
+      } }, "Send the link again"),
+      el("button", { type: "button", class: "link", onclick: () => B.signOut() }, "Use a different email"))
+  );
+}
+
+function showNotListed() {
+  const again = () => { S.membersError = null; showing = null; route(); };
+  retryTimer = retryTimer || setInterval(again, 20000);
+  const denied = S.membersError?.code === "permission-denied";
+  page(
+    el("h2", {}, "Nearly there"),
+    el("p", { class: "lede" }, "You're signed in as ", el("b", {}, S.user.email), ", but that email isn't on the band list yet. Ask whoever looks after the list to add it, then tap Check again."),
+    denied ? null : el("p", { class: "problem" }, `(The database said: ${S.membersError?.code || S.membersError?.message}.)`),
+    el("div", { class: "stack" },
+      el("button", { type: "button", class: "primary wide", onclick: again }, "Check again"),
+      el("button", { type: "button", class: "link", onclick: () => B.signOut() }, "Sign out")),
+    el("p", { class: "aside" }, "Setting this up for the band? Put your email address in the database rules first (step 4 of the setup guide), then tap Check again.")
+  );
+}
+
+function showStartBand() {
+  const name = el("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: true });
+  page(
+    el("h2", {}, "Start the band list"),
+    el("p", { class: "lede" }, "You're the first one in. Add your name, then you can add the rest of the band."),
+    el("form", { class: "stack", onsubmit: async ev => {
+      ev.preventDefault();
+      if (!name.value.trim()) return toast("Type your name first.");
+      try {
+        await B.saveMember(S.user.email, { name: name.value.trim(), admin: true }, S.user.email);
+      } catch (e) {
+        toast(e?.code === "permission-denied" ? "The database rules don't list your email as the person setting this up (setup guide, step 4)." : `That didn't work (${e?.code || e?.message}).`);
+      }
+    } }, field("Your name", name), el("button", { type: "submit", class: "primary wide" }, "Start the band list"))
+  );
+  name.focus();
+}
+
+/* ---------- The app: tabs and screens ---------- */
+
+$("tabs").addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-view]");
+  if (!b) return;
+  if (b.dataset.view === "add") return openForm(null);
+  showView(b.dataset.view);
+});
+
+const VIEWS = {};
+let current = null; // the screen showing: { update }
+function showView(name) {
+  S.view = name;
+  for (const b of $("tabs").querySelectorAll("button[data-view]")) {
+    if (b.dataset.view === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  current = VIEWS[name]();
+  main.replaceChildren(current.root);
+  current.update();
+  main.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+  showSync();
+}
+
+// Something changed (a contact, the band list): bring what's showing up to date
+function refresh() {
+  if (showing !== "app") return;
+  current?.update();
+  if (S.sheet?.kind === "contact") showContact(S.sheet.id, true);
+  updateBadge();
+  showSync();
+}
+
+function showSync() {
+  const s = $("sync");
+  const offline = S.sync.offline && !navigator.onLine;
+  s.hidden = !(offline || S.sync.saving) || showing !== "app";
+  s.textContent = offline ? "Offline: changes are kept on this phone" : "Saving…";
+  s.className = `sync${offline ? " off" : ""}`;
+}
+
+// Mine, still being sorted out, with a date that's today or gone
+function dueFor(owner) {
+  const t = today();
+  return S.contacts.filter(c => ACTIVE.has(c.status) && c.nextAction && c.nextAction <= t && (owner === "all" || c.owner === owner));
+}
+function updateBadge() {
+  const b = $("tabs").querySelector('[data-view="due"]');
+  const n = S.me ? dueFor(S.me.email).length : 0;
+  b.dataset.badge = n ? String(n) : "";
+  b.setAttribute("aria-label", n ? `Follow-ups, ${n} due` : "Follow-ups");
+}
+
+/* ---------- Follow-ups: the setlist ---------- */
+
+VIEWS.due = () => {
+  const who = el("div", { class: "who" });
+  const sheet = el("div");
+  const update = () => {
+    const owners = [{ id: "me", label: "You" }, ...S.members.filter(m => m.email !== S.me.email).map(m => ({ id: m.email, label: m.name })), { id: "all", label: "Everyone" }];
+    if (!owners.some(o => o.id === S.dueFor)) S.dueFor = "me";
+    rebuild(who, () => choice("Whose follow-ups", owners, S.dueFor, v => { S.dueFor = v; update(); }));
+    const owner = S.dueFor === "me" ? S.me.email : S.dueFor;
+    const all = owner === "all";
+    const mine = S.contacts.filter(c => ACTIVE.has(c.status) && (all || c.owner === owner));
+    const t = today(), soon = addDays(t, 14);
+    const byDate = (a, b) => (a.nextAction < b.nextAction ? -1 : a.nextAction > b.nextAction ? 1 : byName(a, b));
+    const due = mine.filter(c => c.nextAction && c.nextAction <= t).sort(byDate);
+    const coming = mine.filter(c => c.nextAction > t && c.nextAction <= soon).sort(byDate);
+    const later = mine.filter(c => c.nextAction > soon).sort(byDate);
+    const undated = mine.filter(c => !c.nextAction).sort(byName);
+    const title = S.dueFor === "me" ? "Your follow-ups" : all ? "Everyone's follow-ups" : `${nameOf(owner)}'s follow-ups`;
+    const set = (heading, list, empty) => [
+      el("h3", { class: "set-head" }, heading, list.length ? el("span", { class: "set-count" }, ` (${list.length})`) : null),
+      list.length ? el("ul", { class: "set" }, list.map(c => setItem(c, all))) : el("p", { class: "set-empty" }, empty)
+    ];
+    if (!S.contactsLoaded) return sheet.replaceChildren(el("p", { class: "loading" }, "Loading…"));
+    if (!S.contacts.length) {
+      return sheet.replaceChildren(paper(el("h2", { class: "setlist-title" }, title),
+        el("p", { class: "set-empty big" }, "No contacts yet."),
+        el("p", { class: "set-empty" }, "Add the first promoter, venue or band you want to get in touch with. It'll show up here when it's your turn to do something."),
+        el("button", { type: "button", class: "primary", onclick: () => openForm(null) }, "Add a contact")));
+    }
+    sheet.replaceChildren(paper(
+      el("h2", { class: "setlist-title" }, title),
+      set("Due", due, "Nothing due. Nice."),
+      set("Coming up", coming, "Nothing in the next two weeks."),
+      later.length ? set("Later", later, "") : null,
+      set("No date set", undated, all ? "Everything's got a date." : "Everything you're looking after has a date.")
+    ));
+  };
+  return { root: el("div", { class: "view" }, who, sheet), update };
+};
+
+// A sheet of paper, taped down at the top corners
+function paper(...kids) {
+  return el("section", { class: "setlist" }, el("span", { class: "strip left", "aria-hidden": "true" }), el("span", { class: "strip right", "aria-hidden": "true" }), ...kids);
+}
+
+function setItem(c, showOwner) {
+  const n = c.nextAction ? daysUntil(c.nextAction) : null;
+  return el("li", { class: "set-item" },
+    el("button", { type: "button", class: "set-open", onclick: () => showContact(c.id) },
+      el("span", { class: "set-name" }, c.name),
+      el("span", { class: "set-sub" },
+        el("span", {}, label(TYPES, c.type)),
+        c.venue ? el("span", {}, c.venue) : null,
+        showOwner ? el("span", {}, nameOf(c.owner)) : null)),
+    c.nextAction ? el("span", { class: `when${n < 0 ? " late" : n === 0 ? " now" : ""}` }, whenText(c.nextAction)) : el("span", { class: "when" }, label(STATUSES, c.status)),
+    el("button", { type: "button", class: "log", onclick: () => openLog(c.id) }, "Log"));
+}
+
+/* ---------- All the contacts ---------- */
+
+VIEWS.contacts = () => {
+  const f = S.find;
+  const search = el("input", { type: "search", value: f.text, placeholder: "Search names, venues and notes", "aria-label": "Search", oninput: () => { f.text = search.value; update(); } });
+  const statuses = el("div", { class: "scroller" });
+  const type = el("select", { "aria-label": "Type", onchange: () => { f.type = type.value; update(); } },
+    el("option", { value: "all" }, "All types"), ...TYPES.map(t => el("option", { value: t.id }, `${t.label}s`)));
+  type.value = f.type;
+  let ownersKey = "";
+  const owner = el("select", { "aria-label": "Looked after by", onchange: () => { f.owner = owner.value; update(); } });
+  const sort = el("select", { "aria-label": "Order", onchange: () => { f.sort = sort.value; update(); } },
+    el("option", { value: "next" }, "Next step"), el("option", { value: "name" }, "A to Z"), el("option", { value: "recent" }, "Latest"));
+  const count = el("p", { class: "count" });
+  const list = el("ul", { class: "list" });
+  const update = () => {
+    const text = f.text.trim().toLowerCase();
+    const matching = S.contacts.filter(c => (!text || [c.name, c.venue, c.notes, c.handle].some(v => (v || "").toLowerCase().includes(text)))
+      && (f.type === "all" || c.type === f.type) && (f.owner === "all" || c.owner === f.owner));
+    const counts = Object.fromEntries(STATUSES.map(s => [s.id, matching.filter(c => c.status === s.id).length]));
+    rebuild(statuses, () => choice("Status", [{ id: "all", label: `All ${matching.length}` }, ...STATUSES.map(s => ({ id: s.id, label: `${s.label} ${counts[s.id]}` }))], f.status, v => { f.status = v; update(); }));
+    const key = S.members.map(m => m.email + m.name).join("|");
+    if (key !== ownersKey) {
+      ownersKey = key;
+      owner.replaceChildren(el("option", { value: "all" }, "Anyone's"), ...S.members.map(m => el("option", { value: m.email }, m.email === S.me.email ? "Yours" : `${m.name}'s`)));
+      if (!S.members.some(m => m.email === f.owner)) f.owner = "all";
+      owner.value = f.owner;
+    }
+    sort.value = f.sort;
+    const shown = matching.filter(c => f.status === "all" || c.status === f.status);
+    const order = {
+      name: byName,
+      recent: (a, b) => (b.updated?.seconds || 9e12) - (a.updated?.seconds || 9e12),
+      next: (a, b) => (a.nextAction || "9") < (b.nextAction || "9") ? -1 : (a.nextAction || "9") > (b.nextAction || "9") ? 1 : byName(a, b)
+    }[f.sort];
+    shown.sort(order);
+    count.textContent = !S.contactsLoaded ? "Loading…" : S.contacts.length === 0 ? "" : `${shown.length} ${shown.length === 1 ? "contact" : "contacts"}`;
+    if (S.contactsLoaded && !S.contacts.length) {
+      list.replaceChildren(el("li", { class: "empty" }, el("p", {}, "No contacts yet. Add the first promoter, venue or band you want to play for."),
+        el("button", { type: "button", class: "primary", onclick: () => openForm(null) }, "Add a contact")));
+      return;
+    }
+    list.replaceChildren(...shown.map(c => {
+      const n = c.nextAction ? daysUntil(c.nextAction) : null;
+      return el("li", {}, el("button", { type: "button", class: "row", onclick: () => showContact(c.id) },
+        el("span", { class: "row-main" },
+          el("span", { class: "row-name" }, c.name),
+          el("span", { class: "row-sub" }, el("span", {}, label(TYPES, c.type)), c.venue ? el("span", {}, c.venue) : null)),
+        el("span", { class: "row-side" },
+          statusTag(c.status),
+          c.nextAction && ACTIVE.has(c.status) ? el("span", { class: `when${n < 0 ? " late" : n === 0 ? " now" : ""}` }, whenText(c.nextAction)) : null,
+          el("span", { class: "who-tag", title: nameOf(c.owner) }, nameOf(c.owner)))));
+    }));
+  };
+  return { root: el("div", { class: "view" }, search, statuses, el("div", { class: "row-of" }, type, owner, sort), count, list), update };
+};
+
+/* ---------- The band ---------- */
+
+VIEWS.band = () => {
+  const list = el("ul", { class: "members" });
+  const adding = el("div");
+  const update = () => {
+    const admin = !!S.me.admin;
+    list.replaceChildren(...S.members.map(m => el("li", {},
+      el("span", { class: "m-name" }, m.name, m.email === S.me.email ? " (you)" : ""),
+      el("span", { class: "m-email" }, m.email),
+      m.admin ? el("span", { class: "m-role" }, "Looks after the band list") : null,
+      admin && m.email !== S.me.email ? el("button", { type: "button", class: "small", onclick: async () => {
+        if (!confirm(`Take ${m.name} off the band list? They won't be able to see or change anything. Their contacts stay, still marked as theirs.`)) return;
+        try { await B.removeMember(m.email); toast(`${m.name} is off the band list.`); } catch (e) { toast(`That didn't work (${e?.code || e?.message}).`); }
+      } }, "Remove") : null)));
+    adding.replaceChildren(admin ? addMemberForm() : el("p", { class: "aside" }, "To add someone to the band, ask ", S.members.filter(m => m.admin).map(m => m.name).join(" or ") || "whoever set this up", "."));
+  };
+  const link = location.origin + location.pathname;
+  const root = el("div", { class: "view band" },
+    el("h2", {}, "The band"),
+    list,
+    adding,
+    el("h3", {}, "Share the app"),
+    el("p", {}, "Send the band this link. They sign in with the email you added them with."),
+    el("div", { class: "copyline" }, el("input", { type: "text", readonly: true, value: link, "aria-label": "The app's link" }),
+      el("button", { type: "button", onclick: async () => {
+        try { await navigator.clipboard.writeText(link); toast("Link copied."); } catch { toast("Press and hold the link to copy it."); }
+      } }, "Copy")),
+    el("p", { class: "aside" }, "To keep it on your phone's home screen: on an iPhone, open it in Safari, tap Share, then Add to Home Screen. On Android, open it in Chrome, tap the three dots, then Add to Home screen."),
+    el("h3", {}, "Back up the contacts"),
+    el("p", {}, "Download everything as a spreadsheet file (CSV) that opens in Excel, Numbers or Google Sheets."),
+    el("button", { type: "button", onclick: downloadCsv }, "Download the contacts"),
+    el("h3", {}, "You"),
+    el("p", {}, "Signed in as ", el("b", {}, S.user.email), "."),
+    el("button", { type: "button", onclick: () => B.signOut() }, "Sign out"));
+  return { root, update };
+};
+
+function addMemberForm() {
+  const name = el("input", { type: "text", maxlength: "40", required: true, autocomplete: "off" });
+  const email = el("input", { type: "email", inputmode: "email", autocapitalize: "off", spellcheck: "false", required: true, autocomplete: "off" });
+  const admin = el("input", { type: "checkbox" });
+  return el("form", { class: "stack add-member", onsubmit: async ev => {
+    ev.preventDefault();
+    const e = email.value.trim().toLowerCase(), n = name.value.trim();
+    if (!n || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return toast("Type their name and email address.");
+    try {
+      await B.saveMember(e, { name: n, admin: admin.checked }, S.user.email);
+      toast(`${n} is on the band list. Send them the link.`);
+      name.value = email.value = "";
+      admin.checked = false;
+    } catch (err) { toast(err?.code === "permission-denied" ? "The database didn't let you change the band list." : `That didn't work (${err?.code || err?.message}).`); }
+  } },
+    el("h3", {}, "Add someone"),
+    field("Name", name),
+    field("Email", email, "The one they'll sign in with"),
+    el("label", { class: "tick" }, admin, " They can add and remove people too"),
+    el("button", { type: "submit", class: "primary" }, "Add to the band list"));
+}
+
+function downloadCsv() {
+  const cols = [
+    ["Name", c => c.name], ["Type", c => label(TYPES, c.type)], ["Venue or nights", c => c.venue],
+    ["Contact by", c => methodOf(c.method)?.label || ""], ["Handle, email or number", c => c.handle],
+    ["Looked after by", c => nameOf(c.owner)], ["First contacted", c => c.firstContacted], ["Status", c => label(STATUSES, c.status)],
+    ["Next step", c => c.nextAction], ["Notes", c => c.notes],
+    ["Last logged", c => { const l = lastLog(c); return l ? l.at.slice(0, 10) : ""; }], ["Last log note", c => lastLog(c)?.text || ""]
+  ];
+  const cell = v => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const rows = [cols.map(c => c[0]), ...[...S.contacts].sort(byName).map(c => cols.map(([, f]) => f(c)))];
+  const blob = new Blob(["﻿" + rows.map(r => r.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: `sir-contacts-${today()}.csv` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const lastLog = c => (c.log || []).reduce((a, b) => (!a || b.at > a.at ? b : a), null);
+
+/* ---------- The sheet that slides up: a contact, logging, adding and editing ---------- */
+
+function openSheet(title, body, kind, id) {
+  S.sheet = { kind, id };
+  $("sheet-title").textContent = title;
+  $("sheet-body").replaceChildren(body);
+  const sheet = $("sheet");
+  if (sheet.hidden) {
+    sheet.hidden = false;
+    document.body.classList.add("sheet-open");
+    if (!history.state?.sheet) history.pushState({ sheet: true }, "");
+  }
+  $("sheet-body").scrollTop = 0;
+  const first = body.querySelector("[autofocus]");
+  (first || $("sheet-close")).focus({ preventScroll: true });
+}
+
+function closeSheet(fromBack) {
+  const sheet = $("sheet");
+  if (sheet.hidden) return;
+  sheet.hidden = true;
+  document.body.classList.remove("sheet-open");
+  S.sheet = null;
+  if (!fromBack && history.state?.sheet) history.back();
+}
+$("sheet-close").addEventListener("click", () => closeSheet());
+$("sheet").addEventListener("click", ev => { if (ev.target === $("sheet")) closeSheet(); });
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeSheet(); });
+window.addEventListener("popstate", () => closeSheet(true)); // the phone's back button
+
+function showContact(id, refreshing) {
+  const c = contact(id);
+  if (!c) { if (refreshing) { closeSheet(); toast("That contact's been deleted."); } return; }
+  if (refreshing && S.sheet?.kind !== "contact") return;
+  const m = methodOf(c.method);
+  const reach = c.handle && m?.link
+    ? el("a", { class: "reach", href: m.link(c.handle.trim()), target: "_blank", rel: "noopener" }, el("span", {}, m.verb), el("span", { class: "reach-handle" }, c.handle))
+    : c.handle || m ? el("p", { class: "reach plain" }, el("span", {}, m?.label || "Contact"), el("span", { class: "reach-handle" }, c.handle || "")) : null;
+  const n = c.nextAction ? daysUntil(c.nextAction) : null;
+  const entries = [...(c.log || [])].sort((a, b) => (a.at < b.at ? 1 : -1));
+  const body = el("div", { class: "detail" },
+    el("p", { class: "d-kind" }, el("span", {}, label(TYPES, c.type)), c.venue ? el("span", {}, c.venue) : null),
+    reach,
+    el("dl", { class: "facts" },
+      el("div", {}, el("dt", {}, "Status"), el("dd", {}, statusTag(c.status))),
+      el("div", {}, el("dt", {}, "Next step"), el("dd", { class: n !== null && n < 0 && ACTIVE.has(c.status) ? "late" : null },
+        c.nextAction ? `${nice(c.nextAction)}${ACTIVE.has(c.status) ? ` (${fromNow(c.nextAction)})` : ""}` : "No date set")),
+      el("div", {}, el("dt", {}, "First contacted"), el("dd", {}, c.firstContacted ? niceYear(c.firstContacted) : "Not yet")),
+      el("div", {}, el("dt", {}, "Looked after by"), el("dd", {}, nameOf(c.owner)))),
+    el("div", { class: "actions" },
+      el("button", { type: "button", class: "primary", onclick: () => openLog(c.id) }, "Log contact"),
+      el("button", { type: "button", onclick: () => openForm(c.id) }, "Edit")),
+    c.notes ? [el("h3", {}, "Notes"), el("p", { class: "notes" }, c.notes)] : null,
+    el("h3", {}, "History"),
+    entries.length ? el("ul", { class: "history" }, entries.map(h => el("li", {},
+      el("span", { class: "h-when" }, `${nameOf(h.by)}, ${new Date(h.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}${h.how ? `, ${methodOf(h.how)?.label || h.how}` : ""}`),
+      h.text ? el("span", { class: "h-text" }, h.text) : null,
+      h.status ? el("span", { class: "h-status" }, "Marked ", statusTag(h.status)) : null))) : el("p", { class: "aside" }, "Nothing logged yet."));
+  if (refreshing) {
+    $("sheet-title").textContent = c.name;
+    $("sheet-body").replaceChildren(body);
+  } else openSheet(c.name, body, "contact", c.id);
+}
+
+// The quick one: they've just been in touch with someone. How, what happened, and what next.
+function openLog(id) {
+  const c = contact(id);
+  if (!c) return;
+  const startStatus = c.status === "new" ? "contacted" : c.status;
+  const defaultNext = s => (s === "contacted" ? "1w" : s === "followup" ? "3d" : "none");
+  let nextTouched = false;
+  const how = choice("How", METHODS.map(m => ({ id: m.id, label: m.label })), c.method || "");
+  const what = el("textarea", { rows: "2", maxlength: "500", placeholder: "Sent our EP and asked about a Friday in February" });
+  const date = el("input", { type: "date", hidden: true, "aria-label": "Date of the next step", min: today() });
+  const next = choice("Next step", NEXT, defaultNext(startStatus), v => { nextTouched = true; date.hidden = v !== "pick"; if (v === "pick" && !date.value) date.value = addDays(today(), 7); });
+  const status = choice("Where it's at", STATUSES.filter(s => s.id !== "new"), startStatus, v => { if (!nextTouched) next.pick(defaultNext(v)); });
+  const form = el("form", { class: "stack log-form", onsubmit: ev => {
+    ev.preventDefault();
+    const s = status.value() || startStatus, choiceNext = next.value();
+    const nextAction = choiceNext === "pick" ? date.value : choiceNext === "none" || !choiceNext ? "" : addDays(today(), NEXT.find(x => x.id === choiceNext).days);
+    const entry = { at: new Date().toISOString(), by: S.user.email, how: how.value(), text: what.value.trim(), status: s !== c.status ? s : "" };
+    const changes = { status: s, nextAction };
+    if (!c.firstContacted) changes.firstContacted = today();
+    B.logContact(c.id, entry, changes, S.user.email);
+    Object.assign(c, changes, { log: [...(c.log || []), entry] });
+    current?.update();
+    updateBadge();
+    toast(`Logged. ${nextAction ? `Next step ${fromNow(nextAction)}.` : s === "booked" ? "Booked!" : "No next step set."}`);
+    showContact(c.id);
+  } },
+    group("How", how),
+    field("What happened", what, "Optional"),
+    group("Where it's at", status),
+    group("Next step", el("div", {}, next, date)),
+    el("button", { type: "submit", class: "primary wide" }, "Log it"));
+  openSheet(`Log contact with ${c.name}`, form, "log", c.id);
+}
+
+// Adding someone new (id null), or changing a contact
+function openForm(id) {
+  const c = id ? contact(id) : null;
+  if (id && !c) return;
+  const v = c || { name: "", type: "", venue: "", method: "", handle: "", owner: S.me.email, status: "new", firstContacted: "", nextAction: "", notes: "" };
+  const name = el("input", { type: "text", value: v.name, maxlength: "120", required: true, autocomplete: "off", autocapitalize: "words", autofocus: true });
+  const type = choice("Type", TYPES, v.type);
+  const venue = el("input", { type: "text", value: v.venue || "", maxlength: "200", autocomplete: "off", placeholder: "The Waterfront, or Riff Night (last Friday of the month)" });
+  const handle = el("input", { type: "text", value: v.handle || "", maxlength: "200", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const hint = () => { handle.placeholder = methodOf(method.value())?.hint || "How to reach them"; };
+  const method = choice("Contact by", METHODS.map(m => ({ id: m.id, label: m.label })), v.method || "", hint);
+  hint();
+  const owners = [...S.members];
+  if (v.owner && !owners.some(m => m.email === v.owner)) owners.push({ email: v.owner, name: v.owner });
+  const owner = el("select", {}, owners.map(m => el("option", { value: m.email }, m.email === S.me.email ? `${m.name} (you)` : m.name)), el("option", { value: "" }, "Nobody yet"));
+  owner.value = v.owner || "";
+  const first = el("input", { type: "date", value: v.firstContacted || "", max: today() });
+  const date = el("input", { type: "date", value: v.nextAction || "", "aria-label": "Date of the next step" });
+  const quick = choice("Next step", NEXT.filter(x => x.id !== "pick" && x.id !== "none").concat([{ id: "none", label: "No date" }]), "", pick => {
+    date.value = pick === "none" ? "" : addDays(today(), NEXT.find(x => x.id === pick).days);
+  });
+  date.addEventListener("input", () => quick.pick(""));
+  let nextTouched = !!v.nextAction;
+  quick.addEventListener("click", () => { nextTouched = true; });
+  date.addEventListener("input", () => { nextTouched = true; });
+  const status = choice("Status", STATUSES, v.status || "new", s => {
+    if (s !== "new" && !first.value) first.value = today();
+    if (!nextTouched && s === "contacted") { date.value = addDays(today(), 7); quick.pick("1w"); }
+    if (!nextTouched && s === "followup") { date.value = addDays(today(), 3); quick.pick("3d"); }
+  });
+  const notes = el("textarea", { rows: "4", maxlength: "5000", placeholder: "Who to ask for, what nights they put on, the kind of bands they book" });
+  notes.value = v.notes || "";
+  const problem = el("p", { class: "problem", role: "alert", hidden: true });
+  const form = el("form", { class: "stack contact-form", novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const data = {
+      name: name.value.trim(), type: type.value(), venue: venue.value.trim(), method: method.value(), handle: handle.value.trim(),
+      owner: owner.value, status: status.value() || "new", firstContacted: first.value, nextAction: date.value, notes: notes.value.trim()
+    };
+    const missing = !data.name ? "Give them a name." : !data.type ? "Pick promoter, venue or band." : "";
+    if (missing) {
+      problem.textContent = missing;
+      problem.hidden = false;
+      if (!data.name) name.focus(); else type.querySelector("button").focus();
+      return;
+    }
+    if (!c) {
+      const fresh = { ...data, log: [{ at: new Date().toISOString(), by: S.user.email, how: "", text: "Added to the list", status: data.status !== "new" ? data.status : "" }] };
+      const newId = B.addContact(fresh, S.user.email);
+      if (!contact(newId)) S.contacts.push({ ...fresh, id: newId, saving: true });
+      toast(`${data.name} added.`);
+      showContact(newId);
+      current?.update();
+      return;
+    }
+    const changes = Object.fromEntries(Object.entries(data).filter(([k, val]) => (c[k] || "") !== val));
+    if (!Object.keys(changes).length) { showContact(c.id); return; }
+    if (changes.status) {
+      const entry = { at: new Date().toISOString(), by: S.user.email, how: "", text: "", status: changes.status };
+      B.logContact(c.id, entry, changes, S.user.email);
+      c.log = [...(c.log || []), entry];
+    } else B.updateContact(c.id, changes, S.user.email);
+    Object.assign(c, changes);
+    current?.update();
+    updateBadge();
+    toast("Saved.");
+    showContact(c.id);
+  } },
+    field("Name", name),
+    group("Type", type),
+    field("Venue or nights they run", venue),
+    group("Contact by", el("div", {}, method, handle)),
+    field("Looked after by", owner),
+    group("Status", status),
+    field("First contacted", first),
+    group("Next step", el("div", {}, quick, date)),
+    field("Notes", notes),
+    problem,
+    el("button", { type: "submit", class: "primary wide" }, c ? "Save changes" : "Add contact"),
+    c ? el("button", { type: "button", class: "danger wide", onclick: () => {
+      if (!confirm(`Delete ${c.name} and everything logged about them? This can't be undone.`)) return;
+      B.deleteContact(c.id);
+      closeSheet();
+      toast(`${c.name} deleted.`);
+    } }, "Delete contact") : null);
+  openSheet(c ? `Edit ${c.name}` : "Add a contact", form, "form", id);
+}
+
+start();
