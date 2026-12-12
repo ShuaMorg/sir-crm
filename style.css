@@ -134,7 +134,7 @@ input[type="date"] { max-width: 220px; }
 input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; accent-color: var(--spike); margin: 0; }
 
 .stack { display: grid; gap: 16px; }
-.field { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .field-name { padding: 0; font-size: 15px; font-weight: 500; color: var(--dim); }
 .field-note { font-size: 13px; color: var(--dim); }
 fieldset.field > div:not(.choice) { display: grid; gap: 10px; }
@@ -164,7 +164,7 @@ fieldset.field > div:not(.choice) { display: grid; gap: 10px; }
 
 /* ---------- Follow-ups: the setlist, taped to the floor ---------- */
 
-.setlist {
+.setlist, .planner {
   position: relative;
   margin: 18px 2px 8px;
   padding: 34px 16px 20px 18px;
@@ -281,6 +281,141 @@ input[type="search"] { margin-top: 4px; }
 .s-booked { color: var(--ink); background: var(--s-booked); border-color: var(--s-booked); }
 .s-declined { color: var(--s-declined); text-decoration: line-through; }
 
+/* ---------- Gigs: the dates on strips of tape, or a planner taped to the wall ---------- */
+
+.gig-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.gig-bar .choice { flex-wrap: nowrap; }
+.month-head { margin: 24px 0 0; font: 400 26px/1.1 var(--display); letter-spacing: .005em; }
+.gig-list { list-style: none; margin: 0; padding: 0; }
+.gig-row {
+  display: grid;
+  grid-template-columns: 54px 1fr auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 80px;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  text-align: left;
+  font-weight: 400;
+}
+.stub {
+  display: grid;
+  justify-items: center;
+  padding: 6px 0 7px;
+  background: var(--paper);
+  color: var(--ink);
+  line-height: 1;
+  clip-path: var(--torn);
+  transform: rotate(-2deg);
+}
+.gig-list li:nth-child(even) .stub { transform: rotate(1.5deg); }
+.stub-day, .stub-month { font-size: 12px; font-weight: 500; }
+.stub-num { margin: 3px 0 2px; font: 400 28px/1 var(--display); }
+.is-pencilled .stub { background: var(--tape); }
+.is-played .stub, .is-cancelled .stub { background: var(--case); color: var(--dim); }
+.gig-main { display: grid; gap: 3px; min-width: 0; }
+.gig-name { font: 400 23px/1.08 var(--display); overflow-wrap: anywhere; }
+.is-cancelled .gig-name { color: var(--dim); text-decoration: line-through; text-decoration-thickness: 2px; }
+.gig-sub { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; color: var(--dim); }
+.g-pencilled { color: var(--s-followup); border-style: dashed; }
+.g-confirmed { color: var(--ink); background: var(--s-booked); border-color: var(--s-booked); }
+.g-played { color: var(--dim); }
+.g-cancelled { color: var(--s-declined); text-decoration: line-through; }
+.gig-empty { margin: 0; padding: 18px 0 4px; color: var(--dim); }
+.gig-empty .big { margin: 0 0 6px; font: 400 26px/1.1 var(--display); color: var(--text); }
+.gig-empty button { margin-top: 14px; }
+.show-past { margin-top: 24px; }
+
+.planner { padding: 26px 10px 14px; transform: rotate(.4deg); }
+.cal-head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 6px; margin-bottom: 10px; }
+.cal-title { margin: 0; font: 400 28px/1.05 var(--display); text-align: center; }
+.cal-nav { width: 44px; padding: 0; border-color: rgba(25, 26, 28, .3); color: var(--ink); }
+.chev {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: solid currentColor;
+  border-width: 3px 3px 0 0;
+  transform: translateX(-2px) rotate(45deg);
+}
+.chev.back { transform: translateX(2px) rotate(-135deg); }
+.cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-week { padding-bottom: 5px; font-size: 12px; font-weight: 500; color: var(--ink-dim); text-align: center; }
+.cal-grid { border-top: 2.5px solid var(--ink); }
+.cal-blank, .cal-day { min-height: 60px; border-bottom: 1px solid rgba(25, 26, 28, .16); }
+.cal-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px 2px;
+  border-width: 0 0 1px;
+  border-radius: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+.cal-num { width: 26px; font-size: 15px; line-height: 26px; text-align: center; border-radius: 50%; }
+.cal-day.gone { color: rgba(25, 26, 28, .45); }
+.cal-day.today .cal-num { box-shadow: inset 0 0 0 2px currentColor; font-weight: 700; }
+.cal-day[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+/* A gig on the day: a strip of spike tape (hatched while it's only pencilled in) */
+.cal-gig {
+  display: block;
+  align-self: stretch;
+  height: 8px;
+  overflow: hidden;
+  background: var(--spike);
+  color: transparent;
+  font-size: 0;
+  clip-path: var(--torn);
+}
+.cal-gig.is-pencilled { background: repeating-linear-gradient(-45deg, var(--spike) 0 3px, transparent 3px 6px); }
+.cal-gig.is-played { background: var(--ink-dim); }
+.cal-gig.is-cancelled { background: var(--tape); opacity: .55; }
+[aria-pressed="true"] .cal-gig.is-played { background: var(--tape); }
+.cal-more { font-size: 11px; line-height: 1; }
+.cal-back { margin-top: 12px; border-color: rgba(25, 26, 28, .3); color: var(--ink); }
+.day-panel { margin-top: 22px; }
+.day-panel h3 { margin: 0; font-size: 17px; }
+.day-panel .gig-empty { padding: 6px 0 2px; }
+.day-panel > button { margin-top: 14px; }
+
+/* Adding a gig */
+.gig-form { gap: 20px; }
+.times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.times input { min-width: 0; padding: 10px 8px; }
+.picked { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.picked li { display: flex; align-items: center; gap: 2px; padding-left: 12px; background: var(--paper); color: var(--ink); border-radius: 4px; }
+.picked-name { font-weight: 500; }
+.picked-type { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--dim); }
+.picked .picked-type { color: var(--ink-dim); }
+.unpick { width: 40px; min-height: 40px; padding: 0; border: 0; font-size: 22px; line-height: 1; color: var(--ink); }
+.pick-list { list-style: none; margin: -4px 0 0; padding: 0; }
+.pick {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  text-align: left;
+}
+.pick-plus { width: 22px; color: var(--spike); font-size: 20px; font-weight: 700; }
+.pick-name { min-width: 0; overflow-wrap: anywhere; }
+
+/* A gig */
+.g-when { display: grid; gap: 2px; margin: 0 0 10px; font-size: 17px; font-weight: 700; }
+.g-from { font-size: 15px; font-weight: 400; color: var(--dim); }
+.g-state { margin: 0 0 18px; }
+.detail .gig-list .gig-row { min-height: 72px; }
+.detail .add-gig { margin-top: 10px; }
+
 /* ---------- The band ---------- */
 
 .band h2 { margin: 6px 0 12px; font: 400 32px/1.05 var(--display); }
@@ -304,6 +439,7 @@ input[type="search"] { margin-top: 4px; }
 .add-member h3 { margin-top: 26px; margin-bottom: 0; }
 .copyline { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 10px; }
 .copyline input { font-size: 14px; color: var(--dim); }
+.pair { display: flex; flex-wrap: wrap; gap: 10px; }
 
 /* ---------- The sheet that slides up ---------- */
 
@@ -386,21 +522,22 @@ input[type="search"] { margin-top: 4px; }
   bottom: 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: 1fr 1fr 74px 1fr;
+  grid-template-columns: 1fr 1fr 64px 1fr 1fr;
   align-items: center;
   max-width: 640px;
   margin: 0 auto;
-  padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
   background: var(--case);
   border-top: 1px solid var(--edge);
 }
 .tabs button {
   position: relative;
+  min-width: 0;
   min-height: 50px;
-  padding: 0 4px;
+  padding: 0 2px;
   border: 0;
   color: var(--dim);
-  font-size: 15px;
+  font-size: clamp(12px, 3.6vw, 15px);
   white-space: nowrap;
 }
 .tabs button[aria-current="page"] { color: var(--text); font-weight: 700; }
@@ -415,7 +552,7 @@ input[type="search"] { margin-top: 4px; }
 }
 .tabs .add {
   justify-self: center;
-  width: 58px;
+  width: 56px;
   min-height: 50px;
   background: var(--spike);
   color: var(--ink);
@@ -424,19 +561,21 @@ input[type="search"] { margin-top: 4px; }
   transform: rotate(-2deg);
 }
 .tabs .add span { display: block; margin-top: -3px; }
+/* How many follow-ups are due: a red dot above the end of the word */
 .tabs button[data-badge]:not([data-badge=""])::after {
   content: attr(data-badge);
-  display: inline-block;
-  min-width: 20px;
-  margin-left: 4px;
+  position: absolute;
+  top: -2px;
+  left: calc(50% + 21px);
+  min-width: 18px;
   padding: 0 5px;
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--late);
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  line-height: 20px;
-  vertical-align: 1px;
+  line-height: 18px;
+  text-align: center;
 }
 
 .toast {
@@ -455,9 +594,30 @@ input[type="search"] { margin-top: 4px; }
   box-shadow: 0 8px 20px rgba(0, 0, 0, .4);
 }
 
+/* Room to write where each gig is on the calendar */
+@media (min-width: 520px) {
+  .cal-blank, .cal-day { min-height: 78px; }
+  .cal-gig {
+    height: auto;
+    padding: 1px 4px;
+    border-radius: 2px;
+    clip-path: none;
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.35;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .cal-gig.is-pencilled { background: transparent; box-shadow: inset 0 0 0 1.5px var(--spike); }
+  [aria-pressed="true"] .cal-gig.is-pencilled { color: var(--paper); }
+  .cal-gig.is-played { color: var(--paper); }
+  .cal-gig.is-cancelled { text-decoration: line-through; }
+}
 @media (min-width: 700px) {
   .gate { padding-top: 60px; }
   .setlist { padding: 38px 28px 26px; }
+  .planner { padding: 30px 18px 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sheet-panel { animation: none; }

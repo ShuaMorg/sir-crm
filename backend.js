@@ -1,11 +1,14 @@
 // Everything that talks to Firebase is in this file: signing in, and the shared database.
 // The rest of the app only uses the functions exported here.
 //
-// The database (Cloud Firestore) has two collections:
+// The database (Cloud Firestore) has three collections:
 //   members/<email>   someone in the band: { name, email, admin, added, addedBy }
 //   contacts/<id>     a promoter, venue or band: { name, type, venue, method, handle, owner,
 //                     firstContacted, status, nextAction, notes, log: [...], created, createdBy,
 //                     updated, updatedBy }  (dates are "YYYY-MM-DD"; owner is a member's email)
+//   gigs/<id>         a gig: { date, venue, night, status, contacts: [contact ids], loadIn, doors,
+//                     onStage, fee, notes, created, createdBy, updated, updatedBy }
+//                     (times are "HH:MM"; status is pencilled, confirmed or cancelled)
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
@@ -116,4 +119,28 @@ export function logContact(id, entry, changes, by) {
 
 export function deleteContact(id) {
   send(deleteDoc(doc(db, "contacts", id)));
+}
+
+/* ---------- Gigs ---------- */
+
+// next(gigs, { offline, saving }) whenever anything changes
+export function watchGigs(next, fail) {
+  return onSnapshot(collection(db, "gigs"), { includeMetadataChanges: true }, snap => {
+    const list = snap.docs.map(d => ({ ...d.data(), id: d.id, saving: d.metadata.hasPendingWrites }));
+    next(list, { offline: snap.metadata.fromCache, saving: snap.metadata.hasPendingWrites });
+  }, fail);
+}
+
+export function addGig(data, by) {
+  const ref = doc(collection(db, "gigs"));
+  send(setDoc(ref, { ...data, created: serverTimestamp(), createdBy: by, updated: serverTimestamp(), updatedBy: by }));
+  return ref.id;
+}
+
+export function updateGig(id, changes, by) {
+  send(updateDoc(doc(db, "gigs", id), { ...changes, updated: serverTimestamp(), updatedBy: by }));
+}
+
+export function deleteGig(id) {
+  send(deleteDoc(doc(db, "gigs", id)));
 }

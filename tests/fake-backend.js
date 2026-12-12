@@ -2,8 +2,8 @@
 // (so every page in the test browser shares it, like phones sharing Firestore) and the same rules as
 // firestore.rules: only confirmed emails on the band list get in; only admins change the band list.
 const KEY = "sirfake", ADMINS = ["josh@sir.test"];
-const empty = () => ({ accounts: {}, members: {}, contacts: {}, mail: [] });
-const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || empty(); } catch { return empty(); } };
+const empty = () => ({ accounts: {}, members: {}, contacts: {}, gigs: {}, mail: [], oldRules: false });
+const load = () => { try { return { ...empty(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return empty(); } };
 let db = load();
 const bc = new BroadcastChannel("sirfake");
 const listeners = new Set();
@@ -66,6 +66,9 @@ const isMember = () => signedIn() && !!db.members[user.email];
 const isAdmin = () => signedIn() && (ADMINS.includes(user.email) || db.members[user.email]?.admin === true);
 const denied = () => fail("permission-denied");
 const okContact = d => typeof d.name === "string" && d.name.length > 0 && d.name.length <= 120 && ["promoter", "venue", "band"].includes(d.type) && ["new", "contacted", "followup", "booked", "declined"].includes(d.status);
+// (db.oldRules: the rules published before gigs existed, which turn the gigs collection down)
+const gigsAllowed = () => isMember() && !db.oldRules;
+const okGig = d => typeof d.date === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.date) && ["pencilled", "confirmed", "cancelled"].includes(d.status) && Array.isArray(d.contacts) && d.contacts.length <= 50;
 
 function watch(allowed, give, next, failed) {
   let live = true;
@@ -147,10 +150,38 @@ export function deleteContact(id) {
   });
 }
 
+export function watchGigs(next, failed) {
+  return watch(gigsAllowed, cb => cb(copy(Object.entries(db.gigs).map(([id, g]) => ({ ...g, id, saving: false }))), { offline: !!window.__fakeOffline, saving: false }), next, failed);
+}
+export function addGig(data, by) {
+  const id = "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  write(() => {
+    if (!gigsAllowed() || !okGig(data)) throw denied();
+    db.gigs[id] = { ...copy(data), created: stamp(), createdBy: by, updated: stamp(), updatedBy: by };
+  });
+  return id;
+}
+export function updateGig(id, changes, by) {
+  write(() => {
+    const g = db.gigs[id];
+    if (!g) throw fail("not-found");
+    const merged = { ...g, ...copy(changes), updated: stamp(), updatedBy: by };
+    if (!gigsAllowed() || !okGig(merged)) throw denied();
+    db.gigs[id] = merged;
+  });
+}
+export function deleteGig(id) {
+  write(() => {
+    if (!gigsAllowed()) throw denied();
+    delete db.gigs[id];
+  });
+}
+
 /* for the tests */
 window.__fake = {
   verify(email) { db.accounts[email].verified = true; commit(); },
   state() { return copy(db); },
   reset() { db = empty(); commit(); },
+  oldRules(on) { db.oldRules = !!on; commit(); },
   me() { return user && { ...user }; }
 };

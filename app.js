@@ -1,5 +1,6 @@
 // SIR gig contacts: the screens. Everything to do with Firebase is in backend.js.
-import * as B from "./backend.js";
+// (The ?v= makes phones fetch the new file after an update, not a copy they kept of the old one.)
+import * as B from "./backend.js?v=2";
 
 /* ---------- What's in a contact ---------- */
 
@@ -54,6 +55,17 @@ function fromNow(s) {
   const n = daysUntil(s);
   return n === 0 ? "today" : n === 1 ? "tomorrow" : n === -1 ? "1 day late" : n < 0 ? `${-n} days late` : `in ${n} days`;
 }
+const monthName = ym => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" }); };
+// "Saturday 19 December" (with the year if it isn't this year's)
+const longDate = s => parse(s).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", ...(s.slice(0, 4) !== today().slice(0, 4) ? { year: "numeric" } : {}) });
+function gigFromNow(s) {
+  const n = daysUntil(s), a = Math.abs(n);
+  if (n === 0) return "Today";
+  if (n === 1) return "Tomorrow";
+  if (n === -1) return "Yesterday";
+  const span = a < 14 ? `${a} days` : a < 60 ? `${Math.round(a / 7)} weeks` : `${Math.round(a / 30.4)} months`;
+  return n > 0 ? `In ${span}` : `${span} ago`;
+}
 // The quick choices for when to do something next
 const NEXT = [
   { id: "tomorrow", label: "Tomorrow", days: 1 },
@@ -63,6 +75,22 @@ const NEXT = [
   { id: "pick", label: "Pick a date" },
   { id: "none", label: "No date" }
 ];
+
+/* ---------- What's in a gig ---------- */
+
+const GIG_STATUSES = [
+  { id: "pencilled", label: "Pencilled in" },
+  { id: "confirmed", label: "Confirmed" },
+  { id: "cancelled", label: "Cancelled" }
+];
+const GIG_LABELS = { pencilled: "Pencilled in", confirmed: "Confirmed", cancelled: "Cancelled", played: "Played" };
+// How a gig shows: a confirmed one that's been and gone has been played
+const gigState = g => (g.status === "cancelled" ? "cancelled" : g.status === "pencilled" ? "pencilled" : g.date < today() ? "played" : "confirmed");
+const TIMES = [["loadIn", "Load in"], ["doors", "Doors"], ["onStage", "On stage"]];
+
+// Remembered on this phone only (like whether gigs show as a list or a calendar)
+const remembered = key => { try { return localStorage.getItem(key); } catch { return null; } };
+const remember = (key, v) => { try { localStorage.setItem(key, v); } catch { /* private browsing */ } };
 
 /* ---------- What the app knows ---------- */
 
@@ -77,9 +105,17 @@ const S = {
   view: "due",
   dueFor: "me",          // whose follow-ups: "me", a member's email, or "all"
   find: { text: "", status: "all", type: "all", owner: "all", sort: "next" },
+  gigs: [],
+  gigsLoaded: false,
+  gigsError: null,       // set if the database won't give us the gigs (its rules are from before gigs)
+  gigSync: { offline: false, saving: false },
+  gigView: remembered("sir-gig-view") === "calendar" ? "calendar" : "list",
+  calMonth: "",          // the calendar's month, "YYYY-MM"
+  calDay: "",            // and the day picked in it
+  showPast: false,
   sheet: null            // what's open over the screen: { kind, id }
 };
-let stopMembers = null, stopContacts = null, retryTimer = null;
+let stopMembers = null, stopContacts = null, stopGigs = null, retryTimer = null;
 
 /* ---------- Bits for building the page ---------- */
 
@@ -146,6 +182,14 @@ const byName = (a, b) => a.name.localeCompare(b.name, "en-GB", { sensitivity: "b
 const contact = id => S.contacts.find(c => c.id === id);
 const methodOf = id => METHODS.find(m => m.id === id);
 const statusTag = id => el("span", { class: `status s-${id}` }, label(STATUSES, id) || "Not contacted");
+const gig = id => S.gigs.find(g => g.id === id);
+const linkedTo = g => (g.contacts || []).map(contact).filter(Boolean);
+const gigName = g => g.venue || g.night || linkedTo(g)[0]?.name || "Gig";
+const gigKey = g => `${g.date} ${g.onStage || g.doors || g.loadIn || "99:99"} ${gigName(g).toLowerCase()}`;
+const byGigDate = (a, b) => (gigKey(a) < gigKey(b) ? -1 : gigKey(a) > gigKey(b) ? 1 : 0);
+const gigTag = g => el("span", { class: `status g-${gigState(g)}` }, GIG_LABELS[gigState(g)]);
+// "Sam", "Sam and Kate", "Sam, Kate and Josh"
+const listOf = names => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /* ---------- Starting up, and who's signed in ---------- */
 
@@ -167,11 +211,19 @@ function start() {
 
 function stopData() {
   stopMembers?.();
-  stopContacts?.();
-  stopMembers = stopContacts = null;
-  Object.assign(S, { members: null, membersError: null, me: null, contacts: [], contactsLoaded: false });
+  stopMembers = null;
+  stopTheRest();
+  Object.assign(S, { members: null, membersError: null, me: null });
   clearInterval(retryTimer);
   retryTimer = null;
+}
+
+// Stop listening to the contacts and gigs (signed out, or off the band list)
+function stopTheRest() {
+  stopContacts?.();
+  stopGigs?.();
+  stopContacts = stopGigs = null;
+  Object.assign(S, { contacts: [], contactsLoaded: false, gigs: [], gigsLoaded: false, gigsError: null });
 }
 
 function watchBandList() {
@@ -182,15 +234,15 @@ function watchBandList() {
     S.membersError = null;
     S.me = list.find(m => m.email === S.user.email) || null;
     if (S.me && !stopContacts) watchTheContacts();
-    if (!S.me && stopContacts) { stopContacts(); stopContacts = null; }
+    if (S.me && !stopGigs && !S.gigsError) watchTheGigs();
+    if (!S.me) stopTheRest();
     route();
   }, err => {
     S.members = null;
     S.me = null;
     S.membersError = err;
     stopMembers = null;
-    stopContacts?.();
-    stopContacts = null;
+    stopTheRest();
     route();
   });
 }
@@ -204,6 +256,22 @@ function watchTheContacts() {
   }, err => {
     stopContacts = null;
     if (err?.code !== "permission-denied") toast(`Couldn't load the contacts (${err?.code || err?.message}).`);
+  });
+}
+
+function watchTheGigs() {
+  S.gigsError = null;
+  stopGigs = B.watchGigs((list, sync) => {
+    S.gigs = list;
+    S.gigsLoaded = true;
+    S.gigSync = sync;
+    refresh();
+  }, err => {
+    // (If they're on the band list and still can't see gigs, the database rules are from before gigs)
+    stopGigs = null;
+    S.gigsError = err;
+    S.gigsLoaded = true;
+    refresh();
   });
 }
 
@@ -385,14 +453,15 @@ function refresh() {
   if (showing !== "app") return;
   current?.update();
   if (S.sheet?.kind === "contact") showContact(S.sheet.id, true);
+  if (S.sheet?.kind === "gig") showGig(S.sheet.id, true);
   updateBadge();
   showSync();
 }
 
 function showSync() {
   const s = $("sync");
-  const offline = S.sync.offline && !navigator.onLine;
-  s.hidden = !(offline || S.sync.saving) || showing !== "app";
+  const offline = (S.sync.offline || S.gigSync.offline) && !navigator.onLine;
+  s.hidden = !(offline || S.sync.saving || S.gigSync.saving) || showing !== "app";
   s.textContent = offline ? "Offline: changes are kept on this phone" : "Saving…";
   s.className = `sync${offline ? " off" : ""}`;
 }
@@ -451,9 +520,10 @@ VIEWS.due = () => {
 };
 
 // A sheet of paper, taped down at the top corners
-function paper(...kids) {
-  return el("section", { class: "setlist" }, el("span", { class: "strip left", "aria-hidden": "true" }), el("span", { class: "strip right", "aria-hidden": "true" }), ...kids);
+function taped(cls, ...kids) {
+  return el("section", { class: cls }, el("span", { class: "strip left", "aria-hidden": "true" }), el("span", { class: "strip right", "aria-hidden": "true" }), ...kids);
 }
+function paper(...kids) { return taped("setlist", ...kids); }
 
 function setItem(c, showOwner) {
   const n = c.nextAction ? daysUntil(c.nextAction) : null;
@@ -525,6 +595,137 @@ VIEWS.contacts = () => {
   return { root: el("div", { class: "view" }, search, statuses, el("div", { class: "row-of" }, type, owner, sort), count, list), update };
 };
 
+/* ---------- Gigs: a list, or a calendar taped to the wall ---------- */
+
+VIEWS.gigs = () => {
+  const mode = choice("Show gigs as", [{ id: "list", label: "List" }, { id: "calendar", label: "Calendar" }], S.gigView, v => {
+    S.gigView = v;
+    remember("sir-gig-view", v);
+    update();
+  });
+  const add = el("button", { type: "button", class: "primary", onclick: () => openGigForm(null, { date: S.gigView === "calendar" ? S.calDay : "" }) }, "Add a gig");
+  const body = el("div");
+  const update = () => {
+    add.hidden = !!S.gigsError;
+    if (S.gigsError) return body.replaceChildren(gigsOff());
+    if (!S.gigsLoaded) return body.replaceChildren(el("p", { class: "loading" }, "Loading…"));
+    rebuild(body, () => (S.gigView === "calendar" ? gigCalendar() : gigList()));
+  };
+  return { root: el("div", { class: "view gigs" }, el("div", { class: "gig-bar" }, mode, add), body), update };
+};
+
+// The database turned the gigs down: on the band list, so its rules must be from before gigs existed
+function gigsOff() {
+  const denied = S.gigsError?.code === "permission-denied";
+  const admins = S.members.filter(m => m.admin && m.email !== S.me.email).map(m => m.name);
+  return el("div", { class: "gig-empty" },
+    el("p", { class: "big" }, denied ? "Gigs aren't switched on yet" : "Couldn't load the gigs"),
+    el("p", {}, !denied ? `The database said: ${S.gigsError?.code || S.gigsError?.message}.`
+      : S.me.admin ? "The database rules need updating first. Copy everything in firestore.rules from the project on GitHub, paste it over the rules in Firebase (Firestore Database, then the Rules tab), put your email back on line 12, and press Publish."
+        : `The database rules need updating first. Ask ${listOf(admins) || "whoever set the app up"} to update them (step 4 of the setup guide).`),
+    el("button", { type: "button", class: "primary", onclick: () => {
+      stopGigs?.();
+      stopGigs = null;
+      S.gigsLoaded = false;
+      watchTheGigs();
+      current?.update();
+    } }, "Try again"));
+}
+
+function gigList() {
+  const t = today();
+  const coming = S.gigs.filter(g => g.date >= t).sort(byGigDate);
+  const past = S.gigs.filter(g => g.date < t).sort(byGigDate).reverse();
+  if (!S.gigs.length) {
+    return el("div", { class: "gig-empty" }, el("p", { class: "big" }, "No gigs yet."),
+      el("p", {}, "When someone books you, add the gig here, or from their page in Contacts."));
+  }
+  return el("div", {},
+    coming.length ? byMonth(coming) : el("p", { class: "gig-empty" }, "Nothing coming up."),
+    past.length ? el("button", { type: "button", class: "wide show-past", "data-id": "past", "aria-expanded": String(S.showPast),
+      onclick: () => { S.showPast = !S.showPast; current.update(); } }, S.showPast ? "Hide past gigs" : `Show past gigs (${past.length})`) : null,
+    past.length && S.showPast ? byMonth(past) : null);
+}
+
+// Gigs under a heading for each month
+function byMonth(list) {
+  const out = [];
+  let month = "", ul = null;
+  for (const g of list) {
+    if (g.date.slice(0, 7) !== month) {
+      month = g.date.slice(0, 7);
+      ul = el("ul", { class: "gig-list" });
+      out.push(el("h3", { class: "month-head" }, monthName(month)), ul);
+    }
+    ul.append(gigRow(g));
+  }
+  return out;
+}
+
+// One gig: the date on a strip of tape, where, who and when
+function gigRow(g) {
+  const d = parse(g.date), name = gigName(g);
+  const others = linkedTo(g).filter(c => c.name !== name && c.name !== g.night).map(c => c.name);
+  const time = g.onStage ? `On stage ${g.onStage}` : g.doors ? `Doors ${g.doors}` : g.loadIn ? `Load in ${g.loadIn}` : "";
+  return el("li", {}, el("button", { type: "button", class: `gig-row is-${gigState(g)}`, "data-id": g.id, onclick: () => showGig(g.id) },
+    el("span", { class: "stub" },
+      el("span", { class: "stub-day" }, d.toLocaleDateString("en-GB", { weekday: "short" })),
+      el("span", { class: "stub-num" }, d.getDate()),
+      el("span", { class: "stub-month" }, d.toLocaleDateString("en-GB", { month: "short" }))),
+    el("span", { class: "gig-main" },
+      el("span", { class: "gig-name" }, name),
+      el("span", { class: "gig-sub" },
+        g.venue && g.night ? el("span", {}, g.night) : null,
+        others.length ? el("span", {}, others.join(", ")) : null,
+        time ? el("span", {}, time) : null,
+        g.fee ? el("span", {}, g.fee) : null)),
+    gigTag(g)));
+}
+
+function gigCalendar() {
+  const t = today(), thisMonth = t.slice(0, 7);
+  if (!S.calMonth) S.calMonth = thisMonth;
+  const [y, m] = S.calMonth.split("-").map(Number);
+  const onDay = d => S.gigs.filter(g => g.date === d).sort(byGigDate);
+  // The day picked: today in this month, otherwise the month's first gig, otherwise the 1st
+  if (S.calDay.slice(0, 7) !== S.calMonth) {
+    S.calDay = S.calMonth === thisMonth ? t : S.gigs.map(g => g.date).filter(d => d.startsWith(S.calMonth)).sort()[0] || `${S.calMonth}-01`;
+  }
+  const go = months => { S.calMonth = ymd(new Date(y, m - 1 + months, 1)).slice(0, 7); current.update(); };
+  const cells = [];
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7; // (weeks start on Monday)
+  for (let i = 0; i < lead; i++) cells.push(el("span", { class: "cal-blank" }));
+  const days = new Date(y, m, 0).getDate();
+  for (let n = 1; n <= days; n++) {
+    const d = `${S.calMonth}-${String(n).padStart(2, "0")}`, list = onDay(d);
+    const says = list.map(g => `${gigName(g)}, ${GIG_LABELS[gigState(g)].toLowerCase()}`).join("; ");
+    cells.push(el("button", {
+      type: "button", "data-id": d, class: `cal-day${d === t ? " today" : ""}${d < t ? " gone" : ""}`,
+      "aria-pressed": String(d === S.calDay), "aria-current": d === t ? "date" : null,
+      "aria-label": `${longDate(d)}${says ? `: ${says}` : ""}`,
+      onclick: () => { S.calDay = d; current.update(); }
+    },
+      el("span", { class: "cal-num" }, n),
+      list.slice(0, 2).map(g => el("span", { class: `cal-gig is-${gigState(g)}` }, gigName(g))),
+      list.length > 2 ? el("span", { class: "cal-more" }, `+${list.length - 2}`) : null));
+  }
+  while (cells.length % 7) cells.push(el("span", { class: "cal-blank" })); // (finish the last week)
+  const picked = onDay(S.calDay);
+  return el("div", {},
+    taped("planner",
+      el("div", { class: "cal-head" },
+        el("button", { type: "button", class: "cal-nav", "data-id": "prev", "aria-label": "Previous month", onclick: () => go(-1) }, el("span", { class: "chev back" })),
+        el("h3", { class: "cal-title", "aria-live": "polite" }, monthName(S.calMonth)),
+        el("button", { type: "button", class: "cal-nav", "data-id": "next", "aria-label": "Next month", onclick: () => go(1) }, el("span", { class: "chev" }))),
+      el("div", { class: "cal-week", "aria-hidden": "true" }, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(w => el("span", {}, w))),
+      el("div", { class: "cal-grid" }, cells),
+      S.calMonth !== thisMonth ? el("button", { type: "button", class: "small cal-back", onclick: () => { S.calMonth = thisMonth; S.calDay = t; current.update(); } }, "Back to this month") : null),
+    el("section", { class: "day-panel", "aria-label": "The day picked" },
+      el("h3", {}, longDate(S.calDay)),
+      picked.length ? el("ul", { class: "gig-list" }, picked.map(gigRow)) : el("p", { class: "gig-empty" }, "Nothing on."),
+      el("button", { type: "button", class: "small", "data-id": "add-day", onclick: () => openGigForm(null, { date: S.calDay }) }, `Add a gig on ${nice(S.calDay)}`)));
+}
+
 /* ---------- The band ---------- */
 
 VIEWS.band = () => {
@@ -554,9 +755,11 @@ VIEWS.band = () => {
         try { await navigator.clipboard.writeText(link); toast("Link copied."); } catch { toast("Press and hold the link to copy it."); }
       } }, "Copy")),
     el("p", { class: "aside" }, "To keep it on your phone's home screen: on an iPhone, open it in Safari, tap Share, then Add to Home Screen. On Android, open it in Chrome, tap the three dots, then Add to Home screen."),
-    el("h3", {}, "Back up the contacts"),
-    el("p", {}, "Download everything as a spreadsheet file (CSV) that opens in Excel, Numbers or Google Sheets."),
-    el("button", { type: "button", onclick: downloadCsv }, "Download the contacts"),
+    el("h3", {}, "Back up"),
+    el("p", {}, "Download the contacts or the gigs as a spreadsheet file (CSV) that opens in Excel, Numbers or Google Sheets."),
+    el("div", { class: "pair" },
+      el("button", { type: "button", onclick: downloadContacts }, "Download the contacts"),
+      el("button", { type: "button", onclick: downloadGigs }, "Download the gigs")),
     el("h3", {}, "You"),
     el("p", {}, "Signed in as ", el("b", {}, S.user.email), "."),
     el("button", { type: "button", onclick: () => B.signOut() }, "Sign out"));
@@ -585,18 +788,30 @@ function addMemberForm() {
     el("button", { type: "submit", class: "primary" }, "Add to the band list"));
 }
 
-function downloadCsv() {
-  const cols = [
+function downloadContacts() {
+  saveCsv(`sir-contacts-${today()}.csv`, [
     ["Name", c => c.name], ["Type", c => label(TYPES, c.type)], ["Venue or nights", c => c.venue],
     ["Contact by", c => methodOf(c.method)?.label || ""], ["Handle, email or number", c => c.handle],
     ["Looked after by", c => nameOf(c.owner)], ["First contacted", c => c.firstContacted], ["Status", c => label(STATUSES, c.status)],
     ["Next step", c => c.nextAction], ["Notes", c => c.notes],
     ["Last logged", c => { const l = lastLog(c); return l ? l.at.slice(0, 10) : ""; }], ["Last log note", c => lastLog(c)?.text || ""]
-  ];
+  ], [...S.contacts].sort(byName));
+}
+
+function downloadGigs() {
+  saveCsv(`sir-gigs-${today()}.csv`, [
+    ["Date", g => g.date], ["Venue", g => g.venue], ["Night or event", g => g.night], ["Status", g => GIG_LABELS[gigState(g)]],
+    ...TIMES.map(([k, l]) => [l, g => g[k]]), ["Fee", g => g.fee],
+    ["Who's involved", g => linkedTo(g).map(c => c.name).join("; ")], ["Notes", g => g.notes]
+  ], [...S.gigs].sort(byGigDate));
+}
+
+// A spreadsheet file: a row of headings, then a row for each thing
+function saveCsv(file, cols, things) {
   const cell = v => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const rows = [cols.map(c => c[0]), ...[...S.contacts].sort(byName).map(c => cols.map(([, f]) => f(c)))];
+  const rows = [cols.map(c => c[0]), ...things.map(x => cols.map(([, f]) => f(x)))];
   const blob = new Blob(["﻿" + rows.map(r => r.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
-  const a = el("a", { href: URL.createObjectURL(blob), download: `sir-contacts-${today()}.csv` });
+  const a = el("a", { href: URL.createObjectURL(blob), download: file });
   document.body.append(a);
   a.click();
   a.remove();
@@ -644,6 +859,7 @@ function showContact(id, refreshing) {
     : c.handle || m ? el("p", { class: "reach plain" }, el("span", {}, m?.label || "Contact"), el("span", { class: "reach-handle" }, c.handle || "")) : null;
   const n = c.nextAction ? daysUntil(c.nextAction) : null;
   const entries = [...(c.log || [])].sort((a, b) => (a.at < b.at ? 1 : -1));
+  const theirGigs = S.gigs.filter(g => (g.contacts || []).includes(c.id)).sort(byGigDate);
   const body = el("div", { class: "detail" },
     el("p", { class: "d-kind" }, el("span", {}, label(TYPES, c.type)), c.venue ? el("span", {}, c.venue) : null),
     reach,
@@ -656,6 +872,10 @@ function showContact(id, refreshing) {
     el("div", { class: "actions" },
       el("button", { type: "button", class: "primary", onclick: () => openLog(c.id) }, "Log contact"),
       el("button", { type: "button", onclick: () => openForm(c.id) }, "Edit")),
+    S.gigsError ? null : [
+      el("h3", {}, "Gigs"),
+      theirGigs.length ? el("ul", { class: "gig-list" }, theirGigs.map(gigRow)) : null,
+      el("button", { type: "button", class: "small add-gig", onclick: () => openGigForm(null, { contact: c.id }) }, "Add a gig")],
     c.notes ? [el("h3", {}, "Notes"), el("p", { class: "notes" }, c.notes)] : null,
     el("h3", {}, "History"),
     entries.length ? el("ul", { class: "history" }, entries.map(h => el("li", {},
@@ -788,6 +1008,171 @@ function openForm(id) {
       toast(`${c.name} deleted.`);
     } }, "Delete contact") : null);
   openSheet(c ? `Edit ${c.name}` : "Add a contact", form, "form", id);
+}
+
+/* ---------- A gig, and adding or changing one ---------- */
+
+function showGig(id, refreshing) {
+  const g = gig(id);
+  if (!g) { if (refreshing) { closeSheet(); toast("That gig's been deleted."); } return; }
+  if (refreshing && S.sheet?.kind !== "gig") return;
+  const linked = linkedTo(g);
+  const facts = [["Night or event", g.venue ? g.night : ""], ...TIMES.map(([k, l]) => [l, g[k]]), ["Fee", g.fee]].filter(([, v]) => v);
+  const body = el("div", { class: "detail" },
+    el("p", { class: "g-when" }, el("span", {}, longDate(g.date)), el("span", { class: "g-from" }, gigFromNow(g.date))),
+    el("p", { class: "g-state" }, gigTag(g)),
+    facts.length ? el("dl", { class: "facts" }, facts.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v)))) : null,
+    el("button", { type: "button", class: "wide", onclick: () => openGigForm(g.id) }, "Edit gig"),
+    el("h3", {}, "Who's involved"),
+    linked.length
+      ? el("ul", { class: "list" }, linked.map(c => el("li", {}, el("button", { type: "button", class: "row", onclick: () => showContact(c.id) },
+        el("span", { class: "row-main" }, el("span", { class: "row-name" }, c.name),
+          el("span", { class: "row-sub" }, el("span", {}, label(TYPES, c.type)), c.venue ? el("span", {}, c.venue) : null)),
+        el("span", { class: "row-side" }, statusTag(c.status))))))
+      : el("p", { class: "aside" }, "Nobody linked yet. Edit the gig to add the promoter, the venue or the other bands."),
+    g.notes ? [el("h3", {}, "Notes"), el("p", { class: "notes" }, g.notes)] : null);
+  if (refreshing) {
+    $("sheet-title").textContent = gigName(g);
+    $("sheet-body").replaceChildren(body);
+  } else openSheet(gigName(g), body, "gig", g.id);
+}
+
+// Adding a gig (id null; preset can give it a date, or the contact it's with), or changing one
+function openGigForm(id, preset = {}) {
+  const g = id ? gig(id) : null;
+  if (id && !g) return;
+  const from = preset.contact ? contact(preset.contact) : null;
+  const v = g || { date: preset.date || "", venue: "", night: "", status: "confirmed", contacts: from ? [from.id] : [], loadIn: "", doors: "", onStage: "", fee: "", notes: "" };
+  if (!g && from?.type === "venue") v.venue = from.name;
+  if (!g && from?.type === "promoter") v.night = from.venue || "";
+  const ids = (v.contacts || []).filter(x => !S.contactsLoaded || contact(x));
+  const date = el("input", { type: "date", value: v.date, required: true });
+  const venue = el("input", { type: "text", value: v.venue || "", maxlength: "120", autocomplete: "off", autocapitalize: "words", list: "venue-names", placeholder: "The Waterfront, Norwich" });
+  const venueNames = [...new Set([...S.contacts.filter(c => c.type === "venue").map(c => c.name), ...S.gigs.map(x => x.venue).filter(Boolean)])].sort();
+  const night = el("input", { type: "text", value: v.night || "", maxlength: "120", autocomplete: "off", autocapitalize: "words", placeholder: "Riff Night, or an all-dayer" });
+  const times = TIMES.map(([k, l]) => [k, l, el("input", { type: "time", value: v[k] || "" })]);
+  const fee = el("input", { type: "text", value: v.fee || "", maxlength: "80", autocomplete: "off", placeholder: "£50, a door split, or free" });
+  const notes = el("textarea", { rows: "3", maxlength: "5000", placeholder: "Who else is on, how long a set, where to park" });
+  notes.value = v.notes || "";
+
+  // New gigs can mark whoever booked them as booked, so they drop off the follow-ups
+  const book = el("input", { type: "checkbox" });
+  const bookText = el("span");
+  const bookLine = el("label", { class: "tick" }, book, bookText);
+  let bookTouched = false;
+  book.addEventListener("change", () => { bookTouched = true; });
+  const toBook = () => (g ? [] : ids.map(contact).filter(c => c && ACTIVE.has(c.status)));
+  const drawBook = () => {
+    const open = toBook();
+    bookLine.hidden = !open.length;
+    bookText.textContent = `Mark ${listOf(open.map(c => c.name))} as booked`;
+    if (!bookTouched) book.checked = status.value() === "confirmed";
+  };
+  const status = choice("Status", GIG_STATUSES, v.status || "confirmed", drawBook);
+  const picker = contactPicker(ids, added => {
+    if (added?.type === "venue" && !venue.value.trim()) venue.value = added.name;
+    if (added?.type === "promoter" && added.venue && !night.value.trim()) night.value = added.venue;
+    drawBook();
+  });
+  drawBook();
+
+  const problem = el("p", { class: "problem", role: "alert", hidden: true });
+  const form = el("form", { class: "stack gig-form", novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const data = { date: date.value, venue: venue.value.trim(), night: night.value.trim(), status: status.value() || "confirmed", contacts: [...ids], fee: fee.value.trim(), notes: notes.value.trim() };
+    for (const [k, , input] of times) data[k] = input.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date)) {
+      problem.textContent = "Pick the date of the gig.";
+      problem.hidden = false;
+      date.focus();
+      return;
+    }
+    if (S.view === "gigs" && S.gigView === "calendar") { S.calMonth = data.date.slice(0, 7); S.calDay = data.date; } // (show where it went)
+    if (!g) {
+      const booking = book.checked ? toBook() : [];
+      const newId = B.addGig(data, S.user.email);
+      if (!gig(newId)) S.gigs.push({ ...data, id: newId, saving: true });
+      for (const c of booking) {
+        const entry = { at: new Date().toISOString(), by: S.user.email, how: "", text: `Gig on ${nice(data.date)}${data.venue ? ` at ${data.venue}` : ""}`, status: "booked" };
+        const changes = { status: "booked", nextAction: "" };
+        if (!c.firstContacted) changes.firstContacted = today();
+        B.logContact(c.id, entry, changes, S.user.email);
+        Object.assign(c, changes, { log: [...(c.log || []), entry] });
+      }
+      toast(booking.length ? `Gig added, and ${listOf(booking.map(c => c.name))} marked as booked.` : "Gig added.");
+      showGig(newId);
+      current?.update();
+      updateBadge();
+      return;
+    }
+    const same = (k, val) => JSON.stringify(g[k] ?? (k === "contacts" ? [] : "")) === JSON.stringify(val);
+    const changes = Object.fromEntries(Object.entries(data).filter(([k, val]) => !same(k, val)));
+    if (!Object.keys(changes).length) return showGig(g.id);
+    B.updateGig(g.id, changes, S.user.email);
+    Object.assign(g, changes);
+    current?.update();
+    toast("Saved.");
+    showGig(g.id);
+  } },
+    field("Date", date),
+    group("Status", status),
+    field("Venue", venue),
+    el("datalist", { id: "venue-names" }, venueNames.map(n => el("option", { value: n }))),
+    field("Night or event", night, "Optional"),
+    group("Who's involved", picker),
+    bookLine,
+    el("div", { class: "times" }, times.map(([, l, input]) => field(l, input))),
+    field("Fee", fee, "Optional"),
+    field("Notes", notes),
+    problem,
+    el("button", { type: "submit", class: "primary wide" }, g ? "Save changes" : "Add gig"),
+    g ? el("button", { type: "button", class: "danger wide", onclick: () => {
+      if (!confirm(`Delete the gig at ${gigName(g)} on ${nice(g.date)}? This can't be undone.`)) return;
+      B.deleteGig(g.id);
+      S.gigs = S.gigs.filter(x => x.id !== g.id);
+      closeSheet();
+      current?.update();
+      toast("Gig deleted.");
+    } }, "Delete gig") : null);
+  openSheet(g ? `Edit ${gigName(g)}` : from ? `Add a gig with ${from.name}` : "Add a gig", form, "gigform", id);
+}
+
+// Who a gig's with: the ones picked so far, and a search to add more. ids is changed in place.
+function contactPicker(ids, onChange) {
+  const chosen = el("ul", { class: "picked" });
+  const search = el("input", { type: "search", placeholder: "Find a promoter, venue or band", "aria-label": "Find a contact to add", autocomplete: "off" });
+  const note = el("p", { class: "field-note" });
+  const found = el("ul", { class: "pick-list" });
+  const draw = () => {
+    chosen.replaceChildren(...ids.map(contact).filter(Boolean).map(c => el("li", {},
+      el("span", { class: "picked-name" }, c.name, el("span", { class: "picked-type" }, label(TYPES, c.type))),
+      el("button", { type: "button", class: "unpick", "aria-label": `Take ${c.name} off this gig`, onclick: () => {
+        const at = ids.indexOf(c.id);
+        ids.splice(at, 1);
+        draw();
+        onChange(null);
+        const left = chosen.querySelectorAll(".unpick"); // (keep a keyboard on the chips, if there are any left)
+        left[Math.min(at, left.length - 1)]?.focus();
+      } }, "×"))));
+    chosen.hidden = !ids.length;
+    const q = search.value.trim().toLowerCase();
+    const pool = S.contacts.filter(c => !ids.includes(c.id));
+    // Typing: whoever matches. Not typing: the ones marked booked, most likely to be playing it
+    const shown = q
+      ? pool.filter(c => [c.name, c.venue].some(x => (x || "").toLowerCase().includes(q))).sort(byName).slice(0, 8)
+      : pool.filter(c => c.status === "booked").sort(byName).slice(0, 5);
+    note.textContent = q ? (shown.length ? "" : "No contacts match that.") : shown.length ? "Booked lately" : "";
+    note.hidden = !note.textContent;
+    found.replaceChildren(...shown.map(c => el("li", {}, el("button", { type: "button", class: "pick", onclick: () => {
+      ids.push(c.id);
+      search.value = "";
+      draw();
+      onChange(c);
+    } }, el("span", { class: "pick-plus", "aria-hidden": "true" }, "+"), el("span", { class: "pick-name" }, c.name), el("span", { class: "picked-type" }, label(TYPES, c.type))))));
+  };
+  search.addEventListener("input", draw);
+  draw();
+  return el("div", { class: "picker" }, chosen, search, note, found);
 }
 
 start();

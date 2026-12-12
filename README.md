@@ -11,8 +11,13 @@ we're contacting about gigs: who's looking after each one, where it's at, and wh
 - **Contacts**: everyone, with search and filters. Tap one for the details, a button that opens
   Instagram, email, WhatsApp and so on, and its history.
 - **+**: add a contact. Only the name and type are needed.
-- **Band**: who's on the band list, the link to share, a spreadsheet download of all the contacts,
-  and signing out.
+- **Gigs**: every gig, as a list (coming up, by month, with past gigs tucked away) or as a month
+  calendar taped to the wall. A gig has a date, venue, the night or event, whether it's pencilled
+  in, confirmed or cancelled, load-in, doors and stage times, the fee, notes, and who's involved:
+  any of the contacts (the promoter, the venue, the other bands). Add one from the Gigs tab, from a
+  day on the calendar, or from a contact's page; adding one can mark that contact as booked.
+- **Band**: who's on the band list, the link to share, spreadsheet downloads of the contacts and
+  the gigs, and signing out.
 
 Only people on the band list can see or change anything. Everyone signs in with their own email and
 password. It works with no signal too: changes are kept on the phone and sent when it's back.
@@ -107,7 +112,10 @@ The rules from step 4 are what keep everyone else out.
   password?**. They'll get a link to set a new one.
 - **Someone leaves the band**: Band tab, **Remove**. Their contacts stay, still marked as theirs;
   change who's looking after them from each contact's **Edit**.
-- **Backups**: Band tab, **Download the contacts**, gives you a spreadsheet file of everything.
+- **Backups**: Band tab, **Download the contacts** and **Download the gigs**, give you spreadsheet
+  files of everything.
+- **When the app gets an update that changes firestore.rules** (gigs did): do step 4 again with
+  the new file, putting your email back in, then reload the app.
 - **The confirmation emails come from a Firebase address** and can land in spam. To change the
   sender name, in Firebase open **Authentication**, then **Templates**.
 
@@ -118,6 +126,8 @@ The rules from step 4 are what keep everyone else out.
   **Check again**.
 - **A band member sees "Nearly there"**: they're not on the band list, or they signed up with a
   different email from the one you added. Add the email they used, then they tap **Check again**.
+- **The Gigs tab says "Gigs aren't switched on yet"**: the rules in Firebase are from before gigs.
+  Do step 4 again with the latest firestore.rules, then tap **Try again**.
 - **The app says "Not connected yet"**: config.js still has the placeholder values (step 5).
 - **"Email and password sign-in isn't turned on"**: redo step 2.
 
@@ -135,10 +145,15 @@ A plain web page with no build step, so it can be edited straight on GitHub:
 | `fonts/`, `icons/`, `manifest.webmanifest` | Typefaces (Anton and Fira Sans, under the OFL licence), home-screen icons |
 | `tests/` | A browser test that runs the whole app against a stand-in for Firebase |
 
-The database has two collections: `members/<email>` (the band list: name, and whether they can
-change the list) and `contacts/<id>` (name, type, venue or nights, contact method and handle,
+The database has three collections: `members/<email>` (the band list: name, and whether they can
+change the list), `contacts/<id>` (name, type, venue or nights, contact method and handle,
 who's looking after it, date first contacted, status, next step date, notes, and a history of
-everything logged). Dates are stored as `YYYY-MM-DD`.
+everything logged) and `gigs/<id>` (date, venue, night or event, status, the ids of the contacts
+involved, load-in, doors and stage times, fee and notes). Dates are stored as `YYYY-MM-DD` and
+times as `HH:MM`.
+
+When you change `app.js`, `style.css` or `backend.js`, bump the `?v=` number where `index.html`
+loads them (and where `app.js` imports `backend.js`), so phones fetch the new files.
 
 To run the tests (needs Node.js and Playwright): serve this folder on port 8777
 (`python3 -m http.server 8777`), then run `node tests/run.js`.
