@@ -23,7 +23,7 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   const until = async (p, fn, arg, timeout = 6000) => { try { await p.waitForFunction(fn, arg, { timeout, polling: 100 }); return true; } catch { return false; } };
   const text = (p, sel) => p.locator(sel).first().innerText().catch(() => "");
   const toast = p => p.locator("#toast").innerText().catch(() => "");
-  const shot = (p, name) => p.screenshot({ path: `${OUT}/${name}.png` });
+  const shot = async (p, name) => { await p.evaluate(() => { document.getElementById("toast").hidden = true; }); await p.screenshot({ path: `${OUT}/${name}.png` }); };
   async function open(name) {
     const p = await ctx.newPage();
     p.on("console", m => { if (m.type() === "error") errors.push(`${name}: ${m.text()}`); });
