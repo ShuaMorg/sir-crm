@@ -24,6 +24,13 @@ use), and the app itself is hosted on GitHub Pages.
 
 You'll need a Google account to make the Firebase project. Nobody else in the band needs one.
 
+### 0. Turn on GitHub Pages (if it isn't already)
+
+In this repository on GitHub, open **Settings**, then **Pages**. Under **Build and deployment**, set
+**Source** to **Deploy from a branch**, the branch to **main** and the folder to **/ (root)**, then
+press **Save**. A minute or two later the app is at **https://shuamorg.github.io/sir-crm/** (it will
+say "Not connected yet" until you've done step 5).
+
 ### 1. Make a Firebase project
 
 1. Go to [console.firebase.google.com](https://console.firebase.google.com) and sign in.
