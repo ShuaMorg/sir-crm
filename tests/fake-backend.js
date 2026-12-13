@@ -94,6 +94,17 @@ export function saveMember(email, data, by) {
     res();
   }, 20));
 }
+export function updateMember(email, changes) {
+  return new Promise((res, rej) => setTimeout(() => {
+    const m = db.members[email];
+    if (!m) return rej(fail("not-found"));
+    const merged = { ...m, ...changes };
+    if (!isAdmin() || typeof merged.name !== "string" || !merged.name || merged.name.length > 40) return rej(denied());
+    db.members[email] = merged;
+    commit();
+    res();
+  }, 20));
+}
 export function removeMember(email) {
   return new Promise((res, rej) => setTimeout(() => {
     if (!isAdmin() || email === user.email) return rej(denied());

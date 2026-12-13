@@ -19,7 +19,8 @@ we're contacting about gigs: who's looking after each one, where it's at, and wh
   any of the contacts (the promoter, the venue, the other bands). Add one from the Gigs tab, from a
   day on the calendar, or from a contact's page; adding one can mark that contact as booked.
 - **Band**: who's on the band list, the link to share, spreadsheet downloads of the contacts and
-  the gigs, and signing out.
+  the gigs, and signing out. Admins can tick **Hide from Follow-ups** for anyone (an assistant's
+  login, say) to keep their name out of the row of names on Follow-ups.
 
 Only people on the band list can see or change anything. Everyone signs in with their own email and
 password. It works with no signal too: changes are kept on the phone and sent when it's back.

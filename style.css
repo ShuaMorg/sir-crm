@@ -445,6 +445,7 @@ input[type="search"] { margin-top: 4px; }
 .m-name { font-weight: 700; }
 .m-email { font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
 .m-role { font-size: 13px; color: var(--s-followup); }
+.members li > .m-hide { grid-column: 1; margin-top: 6px; font-size: 14px; color: var(--dim); }
 .add-member { margin-top: 8px; }
 .add-member h3 { margin-top: 26px; margin-bottom: 0; }
 .copyline { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 10px; }

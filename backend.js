@@ -85,6 +85,9 @@ export function saveMember(email, data, by) {
   return setDoc(doc(db, "members", id), { ...data, email: id, added: serverTimestamp(), addedBy: by }, { merge: true });
 }
 
+// Change something about someone already on the band list (like hiding them from the follow-ups)
+export const updateMember = (email, changes) => updateDoc(doc(db, "members", email), changes);
+
 export const removeMember = email => deleteDoc(doc(db, "members", email));
 
 /* ---------- Contacts ---------- */

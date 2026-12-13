@@ -382,9 +382,22 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
     const squashed = await J.evaluate(() => [...document.querySelectorAll("#tabs button")].filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.textContent));
     check(`the tabs fit a ${w}px-wide phone`, squashed.length === 0, squashed.join());
   }
+  // Hiding someone (like an assistant's login) from the names on Follow-ups
+  await tab(J, "Band").click();
+  await J.locator(".members li", { hasText: "sam@sir.test" }).getByLabel("Hide from Follow-ups").check();
+  check("an admin can hide someone from Follow-ups", await until(J, () => window.__fake.state().members["sam@sir.test"].hideFromFollowUps === true));
+  await tab(J, "Follow-ups").click();
+  const names = async () => J.getByRole("radiogroup", { name: "Whose follow-ups" }).innerText();
+  check("they're gone from the row of names", await until(J, () => !!document.querySelector(".who")) && !(await names()).includes("Sam") && (await names()).includes("Kate"), await names());
+  await tab(J, "Band").click();
+  await J.locator(".members li", { hasText: "sam@sir.test" }).getByLabel("Hide from Follow-ups").uncheck();
+  check("unticking brings them back", await until(J, () => window.__fake.state().members["sam@sir.test"].hideFromFollowUps === false));
+  await tab(J, "Follow-ups").click();
+  check("on the row of names", await until(J, () => document.querySelector(".who")?.textContent.includes("Sam")));
+
   // A long list (the band's grown to dozens of contacts) still fits the screen
   await J.evaluate(async () => {
-    const B = await import("/backend.js?v=3"); // (the stand-in database the app is using)
+    const B = await import("/backend.js?v=4"); // (the stand-in database the app is using)
     for (let i = 0; i < 60; i++) B.addContact({ name: `Venue number ${i}`, type: "venue", venue: "Bridewell Lane, Acle NR13 3RA", method: "", handle: "", owner: "josh@sir.test", firstContacted: "", status: "contacted", nextAction: "", notes: "", log: [] }, "josh@sir.test");
   });
   check("a list of 60+ follow-ups stays on screen, top to bottom", await until(J, () => {

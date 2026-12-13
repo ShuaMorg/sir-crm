@@ -1,6 +1,6 @@
 // SIR gig contacts: the screens. Everything to do with Firebase is in backend.js.
 // (The ?v= makes phones fetch the new file after an update, not a copy they kept of the old one.)
-import * as B from "./backend.js?v=3";
+import * as B from "./backend.js?v=4";
 
 /* ---------- What's in a contact ---------- */
 
@@ -489,7 +489,8 @@ VIEWS.due = () => {
   const who = el("div", { class: "who" });
   const sheet = el("div");
   const update = () => {
-    const owners = [{ id: "all", label: "Everyone" }, { id: "me", label: "You" }, ...S.members.filter(m => m.email !== S.me.email).map(m => ({ id: m.email, label: m.name }))];
+    // (anyone ticked "Hide from Follow-ups" in the Band tab, like an assistant's login, isn't in the names)
+    const owners = [{ id: "all", label: "Everyone" }, { id: "me", label: "You" }, ...S.members.filter(m => m.email !== S.me.email && !m.hideFromFollowUps).map(m => ({ id: m.email, label: m.name }))];
     if (!owners.some(o => o.id === S.dueFor)) S.dueFor = "all";
     rebuild(who, () => choice("Whose follow-ups", owners, S.dueFor, v => { S.dueFor = v; update(); }));
     const owner = S.dueFor === "me" ? S.me.email : S.dueFor;
@@ -523,6 +524,20 @@ VIEWS.due = () => {
   };
   return { root: el("div", { class: "view" }, who, sheet), update };
 };
+
+// Whether someone's name is offered on the Follow-ups page (untick for an assistant's login, say)
+function hideToggle(m) {
+  const box = el("input", { type: "checkbox", checked: !!m.hideFromFollowUps, onchange: async () => {
+    try {
+      await B.updateMember(m.email, { hideFromFollowUps: box.checked });
+      toast(box.checked ? `${m.name} is hidden from Follow-ups.` : `${m.name} is back on Follow-ups.`);
+    } catch (e) {
+      box.checked = !box.checked;
+      toast(`That didn't work (${e?.code || e?.message}).`);
+    }
+  } });
+  return el("label", { class: "tick m-hide" }, box, el("span", {}, "Hide from Follow-ups"));
+}
 
 // "Are you sure?", asked on the page in place of the button, not in a browser pop-up
 // (some browsers and assistants block those pop-ups or cancel them without asking)
@@ -763,6 +778,7 @@ VIEWS.band = () => {
       el("span", { class: "m-name" }, m.name, m.email === S.me.email ? " (you)" : ""),
       el("span", { class: "m-email" }, m.email),
       m.admin ? el("span", { class: "m-role" }, "Looks after the band list") : null,
+      admin ? hideToggle(m) : m.hideFromFollowUps ? el("span", { class: "m-role" }, "Hidden from Follow-ups") : null,
       admin && m.email !== S.me.email ? el("button", { type: "button", class: "small", onclick: ev => askFirst(ev.currentTarget,
         `Take ${m.name} off the band list? They won't be able to see or change anything. Their contacts stay, still marked as theirs.`, "Yes, take them off", async () => {
           try { await B.removeMember(m.email); toast(`${m.name} is off the band list.`); } catch (e) { toast(`That didn't work (${e?.code || e?.message}).`); }
