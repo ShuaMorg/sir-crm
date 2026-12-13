@@ -28,7 +28,7 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
     const p = await ctx.newPage();
     p.on("console", m => { if (m.type() === "error") errors.push(`${name}: ${m.text()}`); });
     p.on("pageerror", e => errors.push(`${name}: ${e.message}`));
-    p.on("dialog", d => d.accept());
+    p.on("dialog", d => { errors.push(`${name}: a browser pop-up appeared (${d.message()})`); d.dismiss(); });
     await p.goto(BASE);
     await p.waitForFunction(() => window.__fake);
     return p;
@@ -193,6 +193,8 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await E.getByRole("button", { name: "Check again" }).click();
   check("once added, Check again lets her in", await until(E, () => !document.querySelector("#tabs").hidden));
   await J.locator(".members li", { hasText: "eve@sir.test" }).getByRole("button", { name: "Remove" }).click();
+  check("removing someone asks on the page first", /Take Eve off the band list/.test(await text(J, ".members .ask")));
+  await J.getByRole("button", { name: "Yes, take them off" }).click();
   check("taken off the list, she's out again", await until(E, () => document.querySelector(".gate h2")?.textContent === "Nearly there"));
 
   // 8. Editing, booking, deleting
@@ -216,6 +218,11 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await J.locator(".row", { hasText: "Grave Danger" }).click();
   await J.getByRole("button", { name: "Edit" }).click();
   await J.getByRole("button", { name: "Delete contact" }).click();
+  check("deleting asks on the page, not in a pop-up", /Delete Grave Danger and everything logged/.test(await text(J, ".gig-form .ask, form .ask")));
+  await J.getByRole("button", { name: "Cancel" }).click();
+  check("Cancel keeps them", await J.getByRole("button", { name: "Delete contact" }).isVisible() && Object.values(await J.evaluate(() => window.__fake.state().contacts)).some(c => c.name === "Grave Danger"));
+  await J.getByRole("button", { name: "Delete contact" }).click();
+  await J.getByRole("button", { name: "Yes, delete" }).click();
   check("deleted", await until(J, () => !Object.values(window.__fake.state().contacts).some(c => c.name === "Grave Danger")));
   check("and gone from Sam's phone", await until(Sm, () => true) && await (async () => { await tab(Sm, "Contacts").click(); return until(Sm, () => ![...document.querySelectorAll(".row-name")].some(e => e.textContent === "Grave Danger") && document.querySelectorAll(".row-name").length === 4); })());
 
@@ -341,6 +348,7 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await J.locator("#main .gig-row", { hasText: "The Owl Sanctuary" }).click();
   await J.getByRole("button", { name: "Edit gig" }).click();
   await J.getByRole("button", { name: "Delete gig" }).click();
+  await J.getByRole("button", { name: "Yes, delete" }).click();
   check("deleting a gig", await until(J, () => !Object.values(window.__fake.state().gigs).some(g => g.venue === "The Owl Sanctuary")));
   check("takes it off the list", await until(J, () => ![...document.querySelectorAll("#main .gig-name")].some(e => e.textContent === "The Owl Sanctuary")));
 

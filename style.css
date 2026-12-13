@@ -108,6 +108,12 @@ button.primary {
 button.wide { width: 100%; }
 button.small { min-height: 36px; padding: 0 12px; font-size: 14px; }
 button.danger { border-color: transparent; color: var(--s-declined); }
+/* Are you sure? (asked on the page) */
+.ask { display: grid; gap: 12px; padding: 14px; border: 2px solid var(--s-declined); border-radius: 6px; }
+.ask p { margin: 0; }
+.ask-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+button.danger-solid { background: var(--s-declined); border-color: var(--s-declined); color: var(--ink); font-weight: 700; }
+.members li > .ask { grid-column: 1 / -1; margin-top: 10px; }
 button.link {
   min-height: 0;
   padding: 4px 0;

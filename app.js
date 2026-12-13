@@ -524,6 +524,17 @@ VIEWS.due = () => {
   return { root: el("div", { class: "view" }, who, sheet), update };
 };
 
+// "Are you sure?", asked on the page in place of the button, not in a browser pop-up
+// (some browsers and assistants block those pop-ups or cancel them without asking)
+function askFirst(button, question, yes, act) {
+  const keep = el("button", { type: "button", onclick: () => { box.replaceWith(button); button.focus(); } }, "Cancel");
+  const box = el("div", { class: "ask", role: "group", "aria-label": question },
+    el("p", {}, question),
+    el("div", { class: "ask-buttons" }, el("button", { type: "button", class: "danger-solid", onclick: act }, yes), keep));
+  button.replaceWith(box);
+  keep.focus();
+}
+
 // A sheet of paper, taped down at the top corners
 function taped(cls, ...kids) {
   return el("section", { class: cls }, el("span", { class: "strip left", "aria-hidden": "true" }), el("span", { class: "strip right", "aria-hidden": "true" }), ...kids);
@@ -752,10 +763,10 @@ VIEWS.band = () => {
       el("span", { class: "m-name" }, m.name, m.email === S.me.email ? " (you)" : ""),
       el("span", { class: "m-email" }, m.email),
       m.admin ? el("span", { class: "m-role" }, "Looks after the band list") : null,
-      admin && m.email !== S.me.email ? el("button", { type: "button", class: "small", onclick: async () => {
-        if (!confirm(`Take ${m.name} off the band list? They won't be able to see or change anything. Their contacts stay, still marked as theirs.`)) return;
-        try { await B.removeMember(m.email); toast(`${m.name} is off the band list.`); } catch (e) { toast(`That didn't work (${e?.code || e?.message}).`); }
-      } }, "Remove") : null)));
+      admin && m.email !== S.me.email ? el("button", { type: "button", class: "small", onclick: ev => askFirst(ev.currentTarget,
+        `Take ${m.name} off the band list? They won't be able to see or change anything. Their contacts stay, still marked as theirs.`, "Yes, take them off", async () => {
+          try { await B.removeMember(m.email); toast(`${m.name} is off the band list.`); } catch (e) { toast(`That didn't work (${e?.code || e?.message}).`); }
+        }) }, "Remove") : null)));
     adding.replaceChildren(admin ? addMemberForm() : el("p", { class: "aside" }, "To add someone to the band, ask ", S.members.filter(m => m.admin).map(m => m.name).join(" or ") || "whoever set this up", "."));
   };
   const link = location.origin + location.pathname;
@@ -1018,12 +1029,12 @@ function openForm(id) {
     field("Notes", notes),
     problem,
     el("button", { type: "submit", class: "primary wide" }, c ? "Save changes" : "Add contact"),
-    c ? el("button", { type: "button", class: "danger wide", onclick: () => {
-      if (!confirm(`Delete ${c.name} and everything logged about them? This can't be undone.`)) return;
-      B.deleteContact(c.id);
-      closeSheet();
-      toast(`${c.name} deleted.`);
-    } }, "Delete contact") : null);
+    c ? el("button", { type: "button", class: "danger wide", onclick: ev => askFirst(ev.currentTarget,
+      `Delete ${c.name} and everything logged about them? This can't be undone.`, "Yes, delete", () => {
+        B.deleteContact(c.id);
+        closeSheet();
+        toast(`${c.name} deleted.`);
+      }) }, "Delete contact") : null);
   openSheet(c ? `Edit ${c.name}` : "Add a contact", form, "form", id);
 }
 
@@ -1144,14 +1155,14 @@ function openGigForm(id, preset = {}) {
     field("Notes", notes),
     problem,
     el("button", { type: "submit", class: "primary wide" }, g ? "Save changes" : "Add gig"),
-    g ? el("button", { type: "button", class: "danger wide", onclick: () => {
-      if (!confirm(`Delete the gig at ${gigName(g)}${g.date ? ` on ${nice(g.date)}` : ""}? This can't be undone.`)) return;
-      B.deleteGig(g.id);
-      S.gigs = S.gigs.filter(x => x.id !== g.id);
-      closeSheet();
-      current?.update();
-      toast("Gig deleted.");
-    } }, "Delete gig") : null);
+    g ? el("button", { type: "button", class: "danger wide", onclick: ev => askFirst(ev.currentTarget,
+      `Delete the gig at ${gigName(g)}${g.date ? ` on ${nice(g.date)}` : ""}? This can't be undone.`, "Yes, delete", () => {
+        B.deleteGig(g.id);
+        S.gigs = S.gigs.filter(x => x.id !== g.id);
+        closeSheet();
+        current?.update();
+        toast("Gig deleted.");
+      }) }, "Delete gig") : null);
   openSheet(g ? `Edit ${gigName(g)}` : from ? `Add a gig with ${from.name}` : "Add a gig", form, "gigform", id);
 }
 
