@@ -382,6 +382,15 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
     const squashed = await J.evaluate(() => [...document.querySelectorAll("#tabs button")].filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.textContent));
     check(`the tabs fit a ${w}px-wide phone`, squashed.length === 0, squashed.join());
   }
+  // A long list (the band's grown to dozens of contacts) still fits the screen
+  await J.evaluate(async () => {
+    const B = await import("/backend.js?v=3"); // (the stand-in database the app is using)
+    for (let i = 0; i < 60; i++) B.addContact({ name: `Venue number ${i}`, type: "venue", venue: "Bridewell Lane, Acle NR13 3RA", method: "", handle: "", owner: "josh@sir.test", firstContacted: "", status: "contacted", nextAction: "", notes: "", log: [] }, "josh@sir.test");
+  });
+  check("a list of 60+ follow-ups stays on screen, top to bottom", await until(J, () => {
+    const names = [...document.querySelectorAll(".setlist .set-name")];
+    return names.length > 60 && names.every(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }) && document.documentElement.scrollWidth <= innerWidth;
+  }));
   await J.setViewportSize({ width: 1280, height: 860 });
   await shot(J, "12-desktop");
   await tab(J, "Gigs").click();
