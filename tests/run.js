@@ -26,7 +26,7 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   const shot = async (p, name) => { await p.evaluate(() => { document.getElementById("toast").hidden = true; }); await p.screenshot({ path: `${OUT}/${name}.png` }); };
   async function open(name) {
     const p = await ctx.newPage();
-    p.on("console", m => { if (m.type() === "error") errors.push(`${name}: ${m.text()}`); });
+    p.on("console", m => { if (m.type() === "error" && !m.text().includes("test problem")) errors.push(`${name}: ${m.text()}`); }); // (test problem: the one raised on purpose)
     p.on("pageerror", e => errors.push(`${name}: ${e.message}`));
     p.on("dialog", d => { errors.push(`${name}: a browser pop-up appeared (${d.message()})`); d.dismiss(); });
     await p.goto(BASE);
@@ -395,9 +395,23 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await tab(J, "Follow-ups").click();
   check("on the row of names", await until(J, () => document.querySelector(".who")?.textContent.includes("Sam")));
 
+  // Something going wrong is shown on the screen
+  await J.evaluate(() => window.dispatchEvent(new ErrorEvent("error", { error: new Error("test problem"), message: "test problem" })));
+  check("an error shows on the screen, with a way to reload", /test problem/.test(await text(J, "#trouble")) && await J.locator("#trouble").getByRole("button", { name: "Reload" }).isVisible());
+  await J.locator("#trouble").getByRole("button", { name: "Hide" }).click();
+  // Stuck loading (the band list never arrives) says what it's waiting for
+  await J.evaluate(() => sessionStorage.setItem("sirfake-hang", "1"));
+  await J.reload();
+  check("stuck on Loading says what it's waiting for", await until(J, () => /Still waiting for the band list/.test(document.querySelector(".stuck")?.textContent || ""), undefined, 20000));
+  check("and offers Reload and Start fresh", await J.locator(".stuck").getByRole("button", { name: "Reload" }).isVisible() && await J.locator(".stuck").getByRole("button", { name: "Start fresh" }).isVisible());
+  await J.evaluate(() => sessionStorage.removeItem("sirfake-hang"));
+  await J.locator(".stuck").getByRole("button", { name: "Start fresh" }).click();
+  await J.waitForFunction(() => window.__fake);
+  check("and the app loads again", await until(J, () => !document.querySelector("#tabs").hidden));
+
   // A long list (the band's grown to dozens of contacts) still fits the screen
   await J.evaluate(async () => {
-    const B = await import("/backend.js?v=4"); // (the stand-in database the app is using)
+    const B = await import("/backend.js?v=5"); // (the stand-in database the app is using)
     for (let i = 0; i < 60; i++) B.addContact({ name: `Venue number ${i}`, type: "venue", venue: "Bridewell Lane, Acle NR13 3RA", method: "", handle: "", owner: "josh@sir.test", firstContacted: "", status: "contacted", nextAction: "", notes: "", log: [] }, "josh@sir.test");
   });
   check("a list of 60+ follow-ups stays on screen, top to bottom", await until(J, () => {
@@ -410,6 +424,7 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await J.getByRole("radio", { name: "Calendar" }).click();
   await toMonth(J, day(7));
   await shot(J, "18-desktop-calendar");
+  check("nothing went wrong on screen along the way", (await J.locator("#trouble").count()) === 0 && (await Sm.locator("#trouble").count()) === 0);
   await tab(J, "Band").click();
   await J.getByRole("button", { name: "Sign out" }).click();
   check("signing out goes back to the sign-in screen", await until(J, () => document.querySelector(".gate h2")?.textContent === "Gig contacts"));

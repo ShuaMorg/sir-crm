@@ -86,6 +86,24 @@ main {
   padding: 10px 16px calc(var(--tabs) + 28px + env(safe-area-inset-bottom));
 }
 .loading { color: var(--dim); }
+/* Something went wrong, or it's stuck loading */
+.trouble {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 60;
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 14px;
+  border: 2px solid var(--s-declined);
+  border-radius: 6px;
+  background: var(--case);
+}
+.trouble p, .stuck p { margin: 0 0 10px; }
+.trouble-text { font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
+.stuck { margin-top: 18px; }
+.stuck .pair { margin-bottom: 12px; }
 
 /* ---------- Buttons and boxes ---------- */
 

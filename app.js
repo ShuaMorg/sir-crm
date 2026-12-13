@@ -1,6 +1,6 @@
 // SIR gig contacts: the screens. Everything to do with Firebase is in backend.js.
 // (The ?v= makes phones fetch the new file after an update, not a copy they kept of the old one.)
-import * as B from "./backend.js?v=4";
+import * as B from "./backend.js?v=5";
 
 /* ---------- What's in a contact ---------- */
 
@@ -181,7 +181,7 @@ function toast(text) {
 }
 
 const nameOf = email => S.members?.find(m => m.email === email)?.name || email || "Nobody";
-const byName = (a, b) => a.name.localeCompare(b.name, "en-GB", { sensitivity: "base" });
+const byName = (a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), "en-GB", { sensitivity: "base" });
 const contact = id => S.contacts.find(c => c.id === id);
 const methodOf = id => METHODS.find(m => m.id === id);
 const statusTag = id => el("span", { class: `status s-${id}` }, label(STATUSES, id) || "Not contacted");
@@ -198,8 +198,47 @@ const listOf = names => (names.length < 2 ? names.join("") : `${names.slice(0, -
 
 /* ---------- Starting up, and who's signed in ---------- */
 
+/* ---------- When something goes wrong, say so on the screen rather than sit there ---------- */
+
+const problems = [];
+function report(what, err) {
+  if (!err || err === "Script error.") return; // (an error from another site's script: nothing to show)
+  const text = `${what}: ${[err.code, err.message || String(err)].filter(Boolean).join(" ")}`;
+  problems.push(text);
+  console.error(what, err);
+  let box = $("trouble");
+  if (!box) { box = el("div", { id: "trouble", class: "trouble", role: "alert" }); document.body.append(box); }
+  box.replaceChildren(
+    el("p", {}, "Something went wrong. A screenshot of this will help get it fixed."),
+    el("p", { class: "trouble-text" }, text),
+    el("div", { class: "pair" },
+      el("button", { type: "button", onclick: () => location.reload() }, "Reload"),
+      el("button", { type: "button", onclick: () => box.remove() }, "Hide")));
+}
+const safely = (what, fn) => { try { fn(); } catch (e) { report(what, e); } };
+window.addEventListener("error", e => report("Error", e.error || e.message));
+window.addEventListener("unhandledrejection", e => report("Error", e.reason));
+
+// Still on "Loading…" after 12 seconds: say what it's waiting for, and offer a way out
+let loadingSince = 0;
+function watchForStuck() {
+  const loading = main.querySelector(".loading");
+  if (!loading) { loadingSince = 0; return; }
+  if (!loadingSince) loadingSince = Date.now();
+  if (Date.now() - loadingSince < 12000 || main.querySelector(".stuck")) return;
+  const waiting = S.user === undefined ? "the check on who's signed in" : !S.members ? "the band list" : !S.contactsLoaded ? "the contacts" : !S.gigsLoaded ? "the gigs" : "the page";
+  loading.after(el("div", { class: "stuck", role: "status" },
+    el("p", {}, `This is taking a while. Still waiting for ${waiting}${navigator.onLine ? "" : " (this phone looks to be offline)"}.`),
+    problems.length ? el("p", { class: "trouble-text" }, problems.at(-1)) : null,
+    el("div", { class: "pair" },
+      el("button", { type: "button", class: "primary", onclick: () => location.reload() }, "Reload"),
+      el("button", { type: "button", onclick: () => B.startFresh() }, "Start fresh")),
+    el("p", { class: "aside" }, "If Reload doesn't help, Start fresh clears the copy of the band's data kept on this phone and loads it again. Anything changed on this phone without signal and not yet saved would be lost.")));
+}
+
 function start() {
   window.sirStarted = true;
+  setInterval(watchForStuck, 2000);
   if (!B.configured) return showNotSetUp();
   B.onWriteError(e => toast(e?.code === "permission-denied"
     ? "That wasn't saved: the database turned it down. Are you still on the band list?"
@@ -241,7 +280,7 @@ function watchBandList() {
     if (S.me && !stopContacts) watchTheContacts();
     if (S.me && !stopGigs && !S.gigsError) watchTheGigs();
     if (!S.me) stopTheRest();
-    route();
+    safely("Showing the band list", route);
   }, err => {
     S.members = null;
     S.me = null;
@@ -257,7 +296,7 @@ function watchTheContacts() {
     S.contacts = list;
     S.contactsLoaded = true;
     S.sync = sync;
-    refresh();
+    safely("Showing the contacts", refresh);
   }, err => {
     stopContacts = null;
     if (err?.code !== "permission-denied") toast(`Couldn't load the contacts (${err?.code || err?.message}).`);
@@ -270,7 +309,7 @@ function watchTheGigs() {
     S.gigs = list;
     S.gigsLoaded = true;
     S.gigSync = sync;
-    refresh();
+    safely("Showing the gigs", refresh);
   }, err => {
     // (If they're on the band list and still can't see gigs, the database rules are from before gigs)
     stopGigs = null;

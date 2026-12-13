@@ -70,10 +70,13 @@ const okContact = d => typeof d.name === "string" && d.name.length > 0 && d.name
 const gigsAllowed = () => isMember() && !db.oldRules;
 const okGig = d => typeof d.date === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.date) && ["pencilled", "confirmed", "cancelled"].includes(d.status) && Array.isArray(d.contacts) && d.contacts.length <= 50;
 
+// (tests can make the band list never arrive, to see what the app does when it's stuck loading)
+const hang = (() => { try { return !!sessionStorage.getItem("sirfake-hang"); } catch { return false; } })();
+export function startFresh() { location.reload(); }
 function watch(allowed, give, next, failed) {
   let live = true;
   const run = () => {
-    if (!live) return;
+    if (!live || hang) return;
     if (!allowed()) { live = false; listeners.delete(run); failed?.(denied()); return; }
     give(next);
   };

@@ -25,13 +25,31 @@ import { firebaseConfig } from "./config.js";
 export const configured = !!firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("PASTE") && !!firebaseConfig.projectId;
 
 let auth = null, db = null;
+// "Start fresh" (offered if the app is stuck loading): forget the copy kept on this phone, then
+// load everything again. Returns false if the copy couldn't be cleared (another tab has it open).
+const FRESH = "sir-start-fresh";
+export function startFresh() {
+  try { localStorage.setItem(FRESH, "1"); } catch { /* private browsing: a reload is all we can do */ }
+  location.reload();
+}
+async function forgetSavedCopy() {
+  try { if (!localStorage.getItem(FRESH)) return true; localStorage.removeItem(FRESH); } catch { return true; }
+  return new Promise(done => {
+    const q = indexedDB.deleteDatabase(`firestore/[DEFAULT]/${firebaseConfig.projectId}/main`);
+    q.onsuccess = () => done(true);
+    q.onerror = q.onblocked = () => done(false);
+  });
+}
+
 if (configured) {
   const app = initializeApp(firebaseConfig);
   auth = getAuth(app);
+  const cleared = await forgetSavedCopy();
   // Keep a copy of everything on the phone, so it opens quickly and changes made with no signal
-  // are saved and sent when it's back (browsers that won't allow that just keep it in memory)
+  // are saved and sent when it's back (browsers that won't allow that, or a fresh start that
+  // couldn't clear the old copy, just keep it in memory this time)
   try {
-    db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+    db = initializeFirestore(app, { localCache: cleared ? persistentLocalCache({ tabManager: persistentMultipleTabManager() }) : memoryLocalCache() });
   } catch {
     db = initializeFirestore(app, { localCache: memoryLocalCache() });
   }

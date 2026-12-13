@@ -131,6 +131,9 @@ The rules from step 4 are what keep everyone else out.
   different email from the one you added. Add the email they used, then they tap **Check again**.
 - **The Gigs tab says "Gigs aren't switched on yet"**: the rules in Firebase are from before gigs.
   Do step 4 again with the latest firestore.rules, then tap **Try again**.
+- **The app sits on "Loading…"**: after about 12 seconds it says what it's waiting for. Try
+  **Reload**; if that doesn't help, **Start fresh** clears the copy of the data kept on that phone
+  and loads it again. If anything goes wrong it shows on screen; a screenshot helps fix it.
 - **The app says "Not connected yet"**: config.js still has the placeholder values (step 5).
 - **"Email and password sign-in isn't turned on"**: redo step 2.
 
