@@ -63,11 +63,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 /* the rules */
 const signedIn = () => !!user && user.verified;
 const isMember = () => signedIn() && !!db.members[user.email];
+const canWrite = () => isMember() && db.members[user.email]?.readOnly !== true;
 const isAdmin = () => signedIn() && (ADMINS.includes(user.email) || db.members[user.email]?.admin === true);
 const denied = () => fail("permission-denied");
 const okContact = d => typeof d.name === "string" && d.name.length > 0 && d.name.length <= 120 && ["promoter", "venue", "band"].includes(d.type) && ["new", "contacted", "followup", "booked", "declined"].includes(d.status);
 // (db.oldRules: the rules published before gigs existed, which turn the gigs collection down)
 const gigsAllowed = () => isMember() && !db.oldRules;
+const gigsWritable = () => canWrite() && !db.oldRules;
 const okGig = d => typeof d.date === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(d.date) && ["pencilled", "confirmed", "cancelled"].includes(d.status) && Array.isArray(d.contacts) && d.contacts.length <= 50;
 
 // (tests can make the band list never arrive, to see what the app does when it's stuck loading)
@@ -132,7 +134,7 @@ export function watchContacts(next, failed) {
 export function addContact(data, by) {
   const id = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   write(() => {
-    if (!isMember() || !okContact(data)) throw denied();
+    if (!canWrite() || !okContact(data)) throw denied();
     db.contacts[id] = { ...copy(data), created: stamp(), createdBy: by, updated: stamp(), updatedBy: by };
   });
   return id;
@@ -142,7 +144,7 @@ export function updateContact(id, changes, by) {
     const c = db.contacts[id];
     if (!c) throw fail("not-found");
     const merged = { ...c, ...copy(changes), updated: stamp(), updatedBy: by };
-    if (!isMember() || !okContact(merged)) throw denied();
+    if (!canWrite() || !okContact(merged)) throw denied();
     db.contacts[id] = merged;
   });
 }
@@ -153,13 +155,13 @@ export function logContact(id, entry, changes, by) {
     const log = [...(c.log || [])];
     if (!log.some(l => JSON.stringify(l) === JSON.stringify(entry))) log.push(copy(entry));
     const merged = { ...c, ...copy(changes), log, updated: stamp(), updatedBy: by };
-    if (!isMember() || !okContact(merged)) throw denied();
+    if (!canWrite() || !okContact(merged)) throw denied();
     db.contacts[id] = merged;
   });
 }
 export function deleteContact(id) {
   write(() => {
-    if (!isMember()) throw denied();
+    if (!canWrite()) throw denied();
     delete db.contacts[id];
   });
 }
@@ -174,7 +176,7 @@ export function watchGigs(next, failed) {
 export function addGig(data, by) {
   const id = "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   write(() => {
-    if (!gigsAllowed() || !okGig(toDb(data))) throw denied();
+    if (!gigsWritable() || !okGig(toDb(data))) throw denied();
     db.gigs[id] = { ...copy(toDb(data)), created: stamp(), createdBy: by, updated: stamp(), updatedBy: by };
   });
   return id;
@@ -184,13 +186,13 @@ export function updateGig(id, changes, by) {
     const g = db.gigs[id];
     if (!g) throw fail("not-found");
     const merged = { ...g, ...copy(toDb(changes)), updated: stamp(), updatedBy: by };
-    if (!gigsAllowed() || !okGig(merged)) throw denied();
+    if (!gigsWritable() || !okGig(merged)) throw denied();
     db.gigs[id] = merged;
   });
 }
 export function deleteGig(id) {
   write(() => {
-    if (!gigsAllowed()) throw denied();
+    if (!gigsWritable()) throw denied();
     delete db.gigs[id];
   });
 }

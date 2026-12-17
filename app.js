@@ -1,6 +1,6 @@
 // SIR gig contacts: the screens. Everything to do with Firebase is in backend.js.
 // (The ?v= makes phones fetch the new file after an update, not a copy they kept of the old one.)
-import * as B from "./backend.js?v=5";
+import * as B from "./backend.js?v=6";
 
 /* ---------- What's in a contact ---------- */
 
@@ -240,7 +240,8 @@ function start() {
   window.sirStarted = true;
   setInterval(watchForStuck, 2000);
   if (!B.configured) return showNotSetUp();
-  B.onWriteError(e => toast(e?.code === "permission-denied"
+  B.onWriteError(e => toast(e?.code === "permission-denied" && S.me?.readOnly ? "You have read-only access, so that wasn't saved."
+    : e?.code === "permission-denied"
     ? "That wasn't saved: the database turned it down. Are you still on the band list?"
     : `That wasn't saved (${e?.code || e?.message || "unknown problem"}). Try again.`));
   B.watchUser(u => {
@@ -529,7 +530,7 @@ VIEWS.due = () => {
   const sheet = el("div");
   const update = () => {
     // (anyone ticked "Hide from Follow-ups" in the Band tab, like an assistant's login, isn't in the names)
-    const owners = [{ id: "all", label: "Everyone" }, { id: "me", label: "You" }, ...S.members.filter(m => m.email !== S.me.email && !m.hideFromFollowUps).map(m => ({ id: m.email, label: m.name }))];
+    const owners = [{ id: "all", label: "Everyone" }, { id: "me", label: "You" }, ...S.members.filter(m => m.email !== S.me.email && !m.hideFromFollowUps && !m.readOnly).map(m => ({ id: m.email, label: m.name }))];
     if (!owners.some(o => o.id === S.dueFor)) S.dueFor = "all";
     rebuild(who, () => choice("Whose follow-ups", owners, S.dueFor, v => { S.dueFor = v; update(); }));
     const owner = S.dueFor === "me" ? S.me.email : S.dueFor;
@@ -635,7 +636,7 @@ VIEWS.contacts = () => {
     const key = S.members.map(m => m.email + m.name).join("|");
     if (key !== ownersKey) {
       ownersKey = key;
-      owner.replaceChildren(el("option", { value: "all" }, "Anyone's"), ...S.members.map(m => el("option", { value: m.email }, m.email === S.me.email ? "Yours" : `${m.name}'s`)));
+      owner.replaceChildren(el("option", { value: "all" }, "Anyone's"), ...S.members.filter(m => !m.readOnly).map(m => el("option", { value: m.email }, m.email === S.me.email ? "Yours" : `${m.name}'s`)));
       if (!S.members.some(m => m.email === f.owner)) f.owner = "all";
       owner.value = f.owner;
     }
@@ -817,7 +818,7 @@ VIEWS.band = () => {
       el("span", { class: "m-name" }, m.name, m.email === S.me.email ? " (you)" : ""),
       el("span", { class: "m-email" }, m.email),
       m.admin ? el("span", { class: "m-role" }, "Looks after the band list") : null,
-      admin ? hideToggle(m) : m.hideFromFollowUps ? el("span", { class: "m-role" }, "Hidden from Follow-ups") : null,
+      m.readOnly ? el("span", { class: "m-role" }, "Read only: sees everything, changes nothing") : admin ? hideToggle(m) : m.hideFromFollowUps ? el("span", { class: "m-role" }, "Hidden from Follow-ups") : null,
       admin && m.email !== S.me.email ? el("button", { type: "button", class: "small", onclick: ev => askFirst(ev.currentTarget,
         `Take ${m.name} off the band list? They won't be able to see or change anything. Their contacts stay, still marked as theirs.`, "Yes, take them off", async () => {
           try { await B.removeMember(m.email); toast(`${m.name} is off the band list.`); } catch (e) { toast(`That didn't work (${e?.code || e?.message}).`); }
@@ -851,21 +852,23 @@ function addMemberForm() {
   const name = el("input", { type: "text", maxlength: "40", required: true, autocomplete: "off" });
   const email = el("input", { type: "email", inputmode: "email", autocapitalize: "off", spellcheck: "false", required: true, autocomplete: "off" });
   const admin = el("input", { type: "checkbox" });
+  const readOnly = el("input", { type: "checkbox" });
   return el("form", { class: "stack add-member", onsubmit: async ev => {
     ev.preventDefault();
     const e = email.value.trim().toLowerCase(), n = name.value.trim();
     if (!n || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return toast("Type their name and email address.");
     try {
-      await B.saveMember(e, { name: n, admin: admin.checked }, S.user.email);
-      toast(`${n} is on the band list. Send them the link.`);
+      await B.saveMember(e, { name: n, admin: admin.checked && !readOnly.checked, readOnly: readOnly.checked }, S.user.email);
+      toast(readOnly.checked ? `${n} is on the band list, read only.` : `${n} is on the band list. Send them the link.`);
       name.value = email.value = "";
-      admin.checked = false;
+      admin.checked = readOnly.checked = false;
     } catch (err) { toast(err?.code === "permission-denied" ? "The database didn't let you change the band list." : `That didn't work (${err?.code || err?.message}).`); }
   } },
     el("h3", {}, "Add someone"),
     field("Name", name),
     field("Email", email, "The one they'll sign in with"),
     el("label", { class: "tick" }, admin, " They can add and remove people too"),
+    el("label", { class: "tick" }, readOnly, " Read only: they can see everything but change nothing (for a helper login, like Claude's)"),
     el("button", { type: "submit", class: "primary" }, "Add to the band list"));
 }
 
@@ -1017,7 +1020,7 @@ function openForm(id) {
   const hint = () => { handle.placeholder = methodOf(method.value())?.hint || "How to reach them"; };
   const method = choice("Contact by", METHODS.map(m => ({ id: m.id, label: m.label })), v.method || "", hint);
   hint();
-  const owners = [...S.members];
+  const owners = S.members.filter(m => !m.readOnly); // (a read-only login can't look after anything)
   if (v.owner && !owners.some(m => m.email === v.owner)) owners.push({ email: v.owner, name: v.owner });
   const owner = el("select", {}, owners.map(m => el("option", { value: m.email }, m.email === S.me.email ? `${m.name} (you)` : m.name)), el("option", { value: "" }, "Nobody yet"));
   owner.value = v.owner || "";

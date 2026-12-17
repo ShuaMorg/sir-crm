@@ -409,9 +409,30 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   await J.waitForFunction(() => window.__fake);
   check("and the app loads again", await until(J, () => !document.querySelector("#tabs").hidden));
 
+  // A read-only login (like Claude's helper): sees everything, changes nothing
+  await tab(J, "Band").click();
+  await J.locator("#main").getByLabel("Name").fill("Eve");
+  await J.locator("#main").getByLabel("Email").fill("eve@sir.test");
+  await J.locator("#main").getByLabel(/Read only: they can/).check();
+  await J.getByRole("button", { name: "Add to the band list" }).click();
+  check("an admin can add someone read only", await until(J, () => window.__fake.state().members["eve@sir.test"]?.readOnly === true && window.__fake.state().members["eve@sir.test"]?.admin === false));
+  check("they're marked read only on the band list", await until(J, () => /Read only/.test([...document.querySelectorAll(".members li")].find(li => li.textContent.includes("eve@sir.test"))?.textContent || "")));
+  await E.getByRole("button", { name: "Check again" }).click();
+  check("a read-only login gets in and sees the contacts", await until(E, () => !document.querySelector("#tabs").hidden && document.querySelectorAll(".set-item").length > 0));
+  await E.getByRole("button", { name: "Add a contact" }).click();
+  await E.getByRole("dialog").getByLabel("Name").fill("Should not save");
+  await pick(E, "Type", "Venue");
+  await E.getByRole("button", { name: "Add contact" }).click();
+  check("but can't change anything, and is told why", await until(E, () => /read-only access/.test(document.querySelector("#toast")?.textContent || "")) && !Object.values(await E.evaluate(() => window.__fake.state().contacts)).some(c => c.name === "Should not save"));
+  await tab(J, "Follow-ups").click();
+  check("and isn't in the row of names on Follow-ups", await until(J, () => !!document.querySelector(".who")) && !(await names()).split("\n").map(x => x.trim()).includes("Eve"), await names());
+  await J.getByRole("button", { name: "Add a contact" }).click();
+  check("or offered as someone to look after a contact", !(await J.getByRole("dialog").getByLabel("Looked after by").innerText()).includes("Eve"));
+  await J.getByRole("button", { name: "Close" }).click();
+
   // A long list (the band's grown to dozens of contacts) still fits the screen
   await J.evaluate(async () => {
-    const B = await import("/backend.js?v=5"); // (the stand-in database the app is using)
+    const B = await import("/backend.js?v=6"); // (the stand-in database the app is using)
     for (let i = 0; i < 60; i++) B.addContact({ name: `Venue number ${i}`, type: "venue", venue: "Bridewell Lane, Acle NR13 3RA", method: "", handle: "", owner: "josh@sir.test", firstContacted: "", status: "contacted", nextAction: "", notes: "", log: [] }, "josh@sir.test");
   });
   check("a list of 60+ follow-ups stays on screen, top to bottom", await until(J, () => {

@@ -26,6 +26,10 @@ service cloud.firestore {
     function isMember() {
       return signedIn() && exists(myMembership());
     }
+    // On the band list and allowed to change things (not a read-only login, such as Claude's helper)
+    function canWrite() {
+      return isMember() && get(myMembership()).data.get("readOnly", false) != true;
+    }
     // Can change the band list
     function isAdmin() {
       return signedIn() && (me() in setUpBy() || (exists(myMembership()) && get(myMembership()).data.get("admin", false) == true));
@@ -42,8 +46,9 @@ service cloud.firestore {
     }
 
     match /contacts/{contact} {
-      allow read, delete: if isMember();
-      allow create, update: if isMember()
+      allow read: if isMember();
+      allow delete: if canWrite();
+      allow create, update: if canWrite()
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 120
@@ -52,8 +57,9 @@ service cloud.firestore {
     }
 
     match /gigs/{gig} {
-      allow read, delete: if isMember();
-      allow create, update: if isMember()
+      allow read: if isMember();
+      allow delete: if canWrite();
+      allow create, update: if canWrite()
         && request.resource.data.date is string
         && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
         && request.resource.data.status in ["pencilled", "confirmed", "cancelled"]
