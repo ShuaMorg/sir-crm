@@ -430,6 +430,20 @@ process.on("unhandledRejection", e => { console.log(results.join("\n")); console
   check("or offered as someone to look after a contact", !(await J.getByRole("dialog").getByLabel("Looked after by").innerText()).includes("Eve"));
   await J.getByRole("button", { name: "Close" }).click();
 
+  // A link to one contact (the Home Screen widget's rows) opens that contact
+  const [linkId, linkName] = await J.evaluate(() => Object.entries(window.__fake.state().contacts).map(([id, c]) => [id, c.name])[0]);
+  await J.goto("about:blank");
+  await J.goto(BASE + "#contact=" + linkId);
+  await J.waitForFunction(() => window.__fake);
+  check("a link to a contact opens it once the contacts load", await until(J, n => !document.querySelector("#sheet").hidden && document.querySelector("#sheet-title")?.textContent === n, linkName));
+  check("and the address drops the link, so a reload won't open it again", await J.evaluate(() => location.hash === ""));
+  await J.getByRole("button", { name: "Close" }).click();
+  await J.evaluate(id => { location.hash = "contact=" + id; }, linkId);
+  check("a link that arrives while the app is open opens the contact too", await until(J, n => !document.querySelector("#sheet").hidden && document.querySelector("#sheet-title")?.textContent === n, linkName));
+  await J.getByRole("button", { name: "Close" }).click();
+  await J.evaluate(() => { location.hash = "contact=notacontact"; });
+  check("a link to a deleted contact says so", await until(J, () => /isn't in the CRM any more/.test(document.querySelector("#toast")?.textContent || "")) && await J.evaluate(() => document.querySelector("#sheet").hidden));
+
   // A long list (the band's grown to dozens of contacts) still fits the screen
   await J.evaluate(async () => {
     const B = await import("/backend.js?v=6"); // (the stand-in database the app is using)

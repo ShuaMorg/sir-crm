@@ -298,6 +298,7 @@ function watchTheContacts() {
     S.contactsLoaded = true;
     S.sync = sync;
     safely("Showing the contacts", refresh);
+    safely("Opening the linked contact", openLinked);
   }, err => {
     stopContacts = null;
     if (err?.code !== "permission-denied") toast(`Couldn't load the contacts (${err?.code || err?.message}).`);
@@ -932,6 +933,26 @@ $("sheet-close").addEventListener("click", () => closeSheet());
 $("sheet").addEventListener("click", ev => { if (ev.target === $("sheet")) closeSheet(); });
 document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeSheet(); });
 window.addEventListener("popstate", () => closeSheet(true)); // the phone's back button
+
+/* ---------- A link to one contact (from the Home Screen widget): …/sir-crm/#contact=<id> ---------- */
+// The address drops the link straight away, so a reload or the back button doesn't open it again.
+// The contact opens as soon as the contacts have loaded (at once if they already have).
+function takeLink() {
+  const m = /^#contact=([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  S.linked = m[1];
+  openLinked();
+}
+function openLinked() {
+  if (!S.linked || !S.contactsLoaded) return;
+  const id = S.linked;
+  S.linked = null;
+  if (contact(id)) showContact(id);
+  else toast("That contact isn't in the CRM any more.");
+}
+window.addEventListener("hashchange", () => safely("Opening the linked contact", takeLink));
+takeLink();
 
 function showContact(id, refreshing) {
   const c = contact(id);

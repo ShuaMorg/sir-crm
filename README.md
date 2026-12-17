@@ -124,6 +124,10 @@ The rules from step 4 are what keep everyone else out.
   the new file, putting your email back in, then reload the app.
 - **The confirmation emails come from a Firebase address** and can land in spam. To change the
   sender name, in Firebase open **Authentication**, then **Templates**.
+- **Linking straight to a contact**: add `#contact=` and the contact's id to the app's address
+  (the Home Screen widget does this for each follow-up). The contact opens once you're signed in.
+  On Android, to have these links open the installed app rather than the browser: App info,
+  **Open by default**, turn on **Open supported links**.
 
 ## If something's not right
 
